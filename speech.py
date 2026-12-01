@@ -25,6 +25,7 @@ import json
 import math
 import os
 import queue
+import select
 import subprocess
 import threading
 import time
@@ -45,6 +46,7 @@ LEVEL_REFERENCE = 7000.0
 # If there is no progress (no new audio and no completed phrase) for this
 # long, stop waiting (this only guards against a stall).
 WITHOUT_PROGRESS_MAX = 90.0
+PLAYBACK_STALL_TIMEOUT = 4.0
 
 
 def _model_rate():
@@ -65,29 +67,46 @@ def _open_aplay(rate):
     return subprocess.Popen(
         ["aplay","-r",str(rate),"-f","S16_LE","-c","1","-q"],
         stdin=subprocess.PIPE,
+        bufsize=0,
         stderr=subprocess.DEVNULL
     )
 
 
-def _close(proc):
+def _write_audio(proc, data):
+    """Bound the wait if the audio device stops draining the playback pipe."""
+    fd = proc.stdin.fileno()
+    os.set_blocking(fd, False)
+    remaining = memoryview(data)
+    deadline = time.monotonic() + PLAYBACK_STALL_TIMEOUT
+    while remaining:
+        timeout = deadline - time.monotonic()
+        if timeout <= 0 or not select.select([], [fd], [], timeout)[1]:
+            raise TimeoutError("Audio playback stopped accepting data")
+        try:
+            count = os.write(fd, remaining)
+        except BlockingIOError:
+            continue
+        remaining = remaining[count:]
+        deadline = time.monotonic() + PLAYBACK_STALL_TIMEOUT
 
+
+def _close(proc):
     if not proc:
         return
-
-    try:
-        if proc.stdin:
-            proc.stdin.close()
-    except Exception:
-        pass
-
     try:
         proc.terminate()
         proc.wait(timeout=2)
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=2)
+    except OSError:
+        pass
+    finally:
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError):
+                pass
 
 
 def _execute_action(action):
@@ -120,6 +139,7 @@ class PiperProcess:
         self._queue = queue.Queue()
         self._enviadas = 0
         self._concluidas = 0
+        self._playback_failed = False
         self.tocando_ate = 0.0
         self._last_progress = time.time()
 
@@ -186,8 +206,7 @@ class PiperProcess:
 
             try:
 
-                self.aplay.stdin.write(data)
-                self.aplay.stdin.flush()
+                _write_audio(self.aplay,data)
 
                 break
 
@@ -196,6 +215,7 @@ class PiperProcess:
                 if tentativa == 1:
                     raise
 
+                print("[voice] Reopening audio playback.")
                 _close(self.aplay)
                 self.aplay = _open_aplay(self.rate)
 
@@ -301,6 +321,9 @@ class PiperProcess:
             except Exception as e:
 
                 print(f"[!] Erro ao falar: {e}")
+                with self._lock:
+                    self._playback_failed = True
+                    self.tocando_ate = time.time()
 
             finally:
 
@@ -336,6 +359,7 @@ class PiperProcess:
         enquanto a voz gera a próxima frase não engana mais.
         """
 
+        completed = False
         while True:
 
             now = time.time()
@@ -346,6 +370,9 @@ class PiperProcess:
                 parado_ha = now - self._last_progress
 
             if pending <= 0 and now >= end + MARGEM_ALSA:
+                with self._lock:
+                    completed = not self._playback_failed
+                    self._playback_failed = False
                 break
 
             if pending > 0 and parado_ha > WITHOUT_PROGRESS_MAX:
@@ -358,6 +385,7 @@ class PiperProcess:
             time.sleep(0.03)
 
         time.sleep(margin)
+        return completed
 
     def stop(self):
 
@@ -457,8 +485,7 @@ class PiperCLI:
 
                 now = time.time()
 
-                aplay.stdin.write(data)
-                aplay.stdin.flush()
+                _write_audio(aplay,data)
 
                 with self._lock:
 
@@ -469,8 +496,9 @@ class PiperCLI:
 
                     self.last_audio = time.time()
 
-        except Exception:
-            pass
+        except (OSError, ValueError) as error:
+            print(f"[voice] Playback failed: {error}")
+            _close(aplay)
 
     def speak(self,text,on_start=None):
 
@@ -504,6 +532,7 @@ class PiperCLI:
 
     def wait_end(self,margin=0.2):
 
+        completed = False
         while True:
 
             now = time.time()
@@ -525,11 +554,13 @@ class PiperCLI:
                 now - last >= self.IDLE_END
                 and now >= end + MARGEM_ALSA
             ):
+                completed = True
                 break
 
             time.sleep(0.03)
 
         time.sleep(margin)
+        return completed
 
     def stop(self):
 

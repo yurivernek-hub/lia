@@ -41,6 +41,7 @@ Item {
             easing.type: Easing.InOutQuad
         }
     }
+    onAccentNameChanged: orbe.requestPaint()
     onPhaseChanged: orbe.requestPaint()
     onWidthChanged: orbe.requestPaint()
     Component.onCompleted: {
@@ -96,6 +97,11 @@ Item {
         error: "Error"
     })
 
+    property string accentName: "#67e8f9"
+    readonly property color selectedAccent: accentName
+    readonly property bool customAccent: accentName !== "#67e8f9"
+    readonly property var accentChannels: [selectedAccent.r * 255, selectedAccent.g * 255, selectedAccent.b * 255]
+
     readonly property var cores: ({
         sleeping: [90, 105, 130],
         awakened: [60, 200, 255],
@@ -110,7 +116,8 @@ Item {
 
     // Gray in IDLE, status color when awake.
     function colorCurrent() {
-        var c = cores[state] || cores.sleeping
+        var c = customAccent && state !== "error" && state !== "awaiting_confirmation"
+                ? accentChannels : (cores[state] || cores.sleeping)
         var g = cinza
         var f = phase
         return [Math.round(g[0] + (c[0] - g[0]) * f),
@@ -199,6 +206,7 @@ Item {
     }
 
     function handle(m) {
+        if (m.accent_color) accentName = m.accent_color
         if (m.event === "state") {
             state = m.state
             if (state === "sleeping") {

@@ -17,6 +17,8 @@ import socket
 import struct
 import threading
 
+from user_settings import read_accent_color
+
 
 def socket_path():
 
@@ -156,6 +158,7 @@ class EventBus:
             message = {"event": type,**data}
 
             if type in ("state","confirmation"):
+                message["accent_color"] = read_accent_color()
                 self._last = message
 
             with self._lock:

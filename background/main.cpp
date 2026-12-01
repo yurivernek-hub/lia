@@ -1,6 +1,6 @@
 // Jarvis B - background: the desktop background as a program.
 //
-// One wlr-layer-shell surface per monitor, on the "bottom" layer (below
+// One wlr-layer-shell surface on the HDMI monitor, on the "bottom" layer (below
 // all windows, above the Plasma desktop). Drawing and
 // animation are in background.qml; this file only handles:
 //   - layer configuration (LayerShellQt);
@@ -108,9 +108,10 @@ int main(int argc, char *argv[])
     }
 
     QHash<QScreen *, QQuickWindow *> janelas;
+    QScreen *telaHdmi = nullptr;
 
     auto create = [&](QScreen *screen) {
-        if (janelas.contains(screen)) {
+        if (telaHdmi || !screen->name().startsWith(QStringLiteral("HDMI"), Qt::CaseInsensitive)) {
             return;
         }
 
@@ -151,6 +152,7 @@ int main(int argc, char *argv[])
 
         window->show();
         janelas.insert(screen, window);
+        telaHdmi = screen;
     };
 
     const QList<QScreen *> telas = QGuiApplication::screens();
@@ -161,6 +163,13 @@ int main(int argc, char *argv[])
     QObject::connect(&app, &QGuiApplication::screenAdded, &app, create);
     QObject::connect(&app, &QGuiApplication::screenRemoved, &app, [&](QScreen *screen) {
         delete janelas.take(screen);
+        if (telaHdmi == screen) {
+            telaHdmi = nullptr;
+            for (QScreen *disponivel : QGuiApplication::screens()) {
+                create(disponivel);
+                if (telaHdmi) break;
+            }
+        }
     });
 
     return app.exec();

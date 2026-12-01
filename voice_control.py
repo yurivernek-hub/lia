@@ -126,7 +126,7 @@ class VoiceController:
         if not self._is_owner_thread():
             return
 
-        self._voice.wait_end(*args,**kwargs)
+        return self._voice.wait_end(*args,**kwargs)
 
     def stop(self):
         self._voice.stop()

@@ -4,20 +4,27 @@ os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 import re
+import shutil
+import sys
+from pathlib import Path
 import warnings
 
 import pyaudio
 
 from user_settings import MEMORY_FILE, PROFILE_FILE, PRIVATE_DIR, initialize_settings
+from voice_assets import VOICE_NAME, voice_path
 
 USER_SETTINGS = initialize_settings()
 
 warnings.filterwarnings("ignore")
 
-PIPER_EXEC = os.path.expanduser("~/.venvs/ovos/bin/piper")
-PIPER_MODEL = os.path.expanduser(
-    "~/Lia/voices/hfc_female/en_US-hfc_female-medium.onnx"
-)
+_venv_piper = Path(sys.executable).with_name("piper")
+PIPER_EXEC = str(_venv_piper) if _venv_piper.is_file() else (shutil.which("piper") or str(_venv_piper))
+_voice_model = voice_path()
+_legacy_voice = Path.home() / "Lia" / "voices" / "hfc_female" / VOICE_NAME
+if not _voice_model.is_file() and _legacy_voice.is_file():
+    _voice_model = _legacy_voice
+PIPER_MODEL = os.path.expanduser(os.environ.get("LIA_PIPER_MODEL") or str(_voice_model))
 
 # Whisper is hosted by Groq. "whisper-large-v3-turbo" is faster;
 # "whisper-large-v3" provides maximum accuracy.

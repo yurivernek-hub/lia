@@ -149,7 +149,9 @@ class Bridge(QObject):
 
     def setFree(self,names):
 
-        names = sorted(names)
+        # The ambient scene is only available on HDMI. A free laptop
+        # display cannot replace the pop-up when the HDMI display is busy.
+        names = sorted(name for name in names if name.upper().startswith("HDMI"))
 
         if names == self._free:
             return
@@ -353,40 +355,49 @@ def main():
 
     screen = app.primaryScreen().availableGeometry()
 
-    external = "--external-environment" in sys.argv
+    # The launcher historically used the Portuguese spelling. Accept both so
+    # the fallback QML environment does not stack over the native background.
+    external = any(
+        argument in ("--external-environment", "--environment-externo")
+        for argument in sys.argv
+    )
 
+    gnome = "--gnome" in sys.argv
     bridge = Bridge(
         child="--child" in sys.argv,
-        environment_clickable=external
+        environment_clickable=external or (gnome and "--gnome-background" in sys.argv)
     )
+    if gnome:
+        bridge._logs_restantes = 0
 
     if "--environment-always" in sys.argv:
 
         # Testing / outside KDE: all monitors count as clear.
         bridge.setFree([s.name() for s in app.screens()])
 
-    # The D-Bus service must exist BEFORE the KWin script loads
-    # (it sends the context as soon as it starts).
-    servico_dbus = register_dbus(bridge)  # noqa: F841 (keep reference)
+    if not gnome:
+        # The D-Bus service must exist BEFORE the KWin script loads
+        # (it sends the context as soon as it starts).
+        servico_dbus = register_dbus(bridge)  # noqa: F841 (keep reference)
 
-    try:
+        try:
 
-        rule_ok = ensure_rule()
+            rule_ok = ensure_rule()
 
-        script_ok,detalhe = load_script(
-            os.path.join(FOLDER,"kwin_center.js")
-        )
+            script_ok,detalhe = load_script(
+                os.path.join(FOLDER,"kwin_center.js")
+            )
 
-        print(
-            f"[interface] regra do KWin: "
-            f"{'ok' if rule_ok else 'não aplicada'} | "
-            f"script: "
-            f"{'ok' if script_ok else 'NÃO carregou (' + detalhe + ')'}",
-            flush=True
-        )
+            print(
+                f"[interface] regra do KWin: "
+                f"{'ok' if rule_ok else 'não aplicada'} | "
+                f"script: "
+                f"{'ok' if script_ok else 'NÃO carregou (' + detalhe + ')'}",
+                flush=True
+            )
 
-    except Exception as e:
-        print(f"[!] Não consegui configurar o KWin: {e}")
+        except Exception as e:
+            print(f"[!] Não consegui configurar o KWin: {e}")
 
     motor = QQmlApplicationEngine()
 
@@ -405,7 +416,12 @@ def main():
     bridge.window = motor.rootObjects()[0]
 
     # Windowed environment mode (fallback): only when there is NO C++ background.
-    if not external:
+    if gnome:
+        from gnome_desktop import GnomeDesktop
+
+        image = sys.argv[sys.argv.index("--gnome-image") + 1] if "--gnome-image" in sys.argv else ""
+        desktop = GnomeDesktop(app, motor, bridge, background="--gnome-background" in sys.argv, image=image)
+    elif not external:
         motor.load(QUrl.fromLocalFile(os.path.join(FOLDER,"environment.qml")))
 
     sys.exit(app.exec())

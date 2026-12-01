@@ -40,6 +40,12 @@ def preferred_addresses(learned=None):
     """Spoken preferences take precedence over installation defaults."""
     if learned is None:
         learned = learned_identity()
+    from user_settings import initialize_settings
+    USER_SETTINGS.update(initialize_settings())
+    if USER_SETTINGS["form_of_address"]:
+        return [USER_SETTINGS["form_of_address"]]
+    if USER_SETTINGS["name"]:
+        return [USER_SETTINGS["name"]]
     if "form_of_address" in learned:
         return [learned["form_of_address"]]
     saved = load_profile().get("forma_tratamento")

@@ -28,6 +28,7 @@ from calendar_tools import tool_query_calendars
 from events import bus, emit
 from widgets import search_weather
 from memory import preferred_addresses, address_suffix
+from user_settings import initialize_settings, personality_instruction
 
 
 FILE_BOOT = (
@@ -43,6 +44,13 @@ CLOSING_DEFAULT = (
 WAIT_INTERFACE = 15.0
 
 MAX_ITEMS_SCHEDULE = 8
+
+
+def briefing_instruction():
+    settings = initialize_settings()
+    return (INSTRUCAO.replace("You are Lia,", "You are " + json.dumps(settings["agent_name"]) + ",", 1)
+            + "\nThe following user-selected style overrides default personality guidance above.\n"
+            + personality_instruction(settings))
 
 
 def _query_schedule():
@@ -154,10 +162,10 @@ def _generate_plan(schedule, weather, now):
         "forms_of_address": preferred_addresses(),
     }
 
-    response = llm.GROQ_CLIENT.chat.completions.create(
+    response = llm.GROQ_CLIENT.with_options(timeout=15, max_retries=0).chat.completions.create(
         model=llm.GROQ_MODEL,
         messages=[
-            {"role": "system", "content": INSTRUCAO},
+            {"role": "system", "content": briefing_instruction()},
             {
                 "role": "user",
                 "content": json.dumps(context, ensure_ascii=False)
@@ -407,9 +415,10 @@ def _speak_blocks(voice, blocks):
             # unsynchronized voice: one block at a time, show the card immediately
             action()
             voice.speak(text)
-            voice.wait_end()
+            if voice.wait_end() is False:
+                return False
 
-    voice.wait_end()
+    return voice.wait_end() is not False
 
 
 def execute_routine_morning(voice):
@@ -457,7 +466,9 @@ def execute_routine_morning(voice):
 
         _wait_interface()
 
-        _speak_blocks(voice, blocks)
+        if not _speak_blocks(voice, blocks):
+            print("[rotina] Audio did not complete. Initial presentation remains pending.")
+            return
 
         FILE_BOOT.write_text(
             boot_id,

@@ -1,11 +1,7 @@
 # Jarvis B - background (actual desktop background, via layer-shell).
 #
-# Compilar (Arch):
-#   sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative layer-shell-qt
-#   cd ~/jarvisb/background
-#   cmake -B build -S .
-#   cmake --build build -j
-# The binary is placed in build/jarvisb-background (jarvisb.py launches it automatically).
+# The root install.sh installs the toolchain and builds this target.
+# jarvisb.py starts background/build/jarvisb-background automatically.
 
 cmake_minimum_required(VERSION 3.20)
 project(jarvisb-background LANGUAGES CXX)

@@ -9,7 +9,10 @@ import "../background"
 // background (background/EnvironmentScene.qml), without the opaque backdrop.
 Instantiator {
     id: root
-    model: bridge.outputsFree
+    // The ambient visualization belongs to the HDMI monitor only.
+    model: bridge.outputsFree.filter(function(output) {
+        return output.toUpperCase().indexOf("HDMI") === 0
+    })
 
     delegate: Window {
         id: amb

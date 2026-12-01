@@ -76,8 +76,24 @@ pending_memory_analysis = None
 memory_analysis_lock = threading.Lock()
 
 
+def _refresh_memory_mode():
+    from user_settings import initialize_settings
+
+    try:
+        mode = initialize_settings()["memory_mode"]
+    except (OSError, ValueError) as error:
+        print(f"[memory] Could not reload settings: {error}")
+        return
+    if mode not in {"auto", "ask"}:
+        mode = "manual"
+    if personal_memory.mode != mode:
+        personal_memory.pending = None
+        personal_memory.mode = mode
+
+
 def _analyze_memory_in_background(text, context):
     try:
+        _refresh_memory_mode()
         notice = personal_memory.observe(text, context)
         if notice:
             voice.announce(
@@ -162,9 +178,11 @@ if bus.start():
         "jarvisb-background"
     )
 
+    desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+    gnome = "GNOME" in desktops and "KDE" not in desktops
     background_ok = False
 
-    if OPEN_BACKGROUND_TOGETHER and os.access(path_background,os.X_OK):
+    if not gnome and OPEN_BACKGROUND_TOGETHER and os.access(path_background,os.X_OK):
 
         try:
 
@@ -187,7 +205,7 @@ if bus.start():
         except Exception as e:
             print(f"[!] Não consegui abrir o background: {e}")
 
-    elif OPEN_BACKGROUND_TOGETHER:
+    elif not gnome and OPEN_BACKGROUND_TOGETHER:
 
         print(
             "[ℹ] Fundo em C++ ainda não compilado (veja background/CMakeLists.txt); "
@@ -203,6 +221,9 @@ if bus.start():
                 process_interface = subprocess.Popen(
                     [sys.executable,path_interface,"--child"]
                     + (["--environment-externo"] if background_ok else [])
+                    + (["--gnome"] if gnome else [])
+                    + (["--gnome-background", "--gnome-image", os.path.expanduser(BACKGROUND_IMAGE)]
+                       if gnome and OPEN_BACKGROUND_TOGETHER else [])
                     + ARGS_INTERFACE,
                     start_new_session=True
                 )
@@ -424,6 +445,7 @@ try:
         if pending_memory_analysis is not None:
             pending_memory_analysis.join()
 
+        _refresh_memory_mode()
         prior_turns = list(llm.history)
         response = personal_memory.command(command_text, prior_turns)
         if personal_memory.changed_existing:

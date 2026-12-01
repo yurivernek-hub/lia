@@ -1,8 +1,11 @@
-# Install the PortAudio development headers before building PyAudio.
-groq
-httpx
-numpy
-openwakeword
-piper-tts
-PyAudio
-PySide6
+# The installer supplies the PortAudio development headers needed by PyAudio.
+# Use Python 3.11. openWakeWord 0.6 requires tflite-runtime on Linux,
+# even when LIA uses its ONNX backend.
+groq==1.7.0
+httpx==0.28.1
+numpy==1.26.4
+onnxruntime==1.28.0
+openwakeword==0.6.0
+piper-tts==1.6.0
+PyAudio==0.2.14
+PySide6==6.11.2

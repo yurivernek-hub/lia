@@ -19,7 +19,7 @@ class PromptPrivacyTests(unittest.TestCase):
                 text = text.replace("Yuri Vernek created Lia", "")
                 text = text.replace("yurivernek-hub/LIA", "")
             self.assertNotRegex(text, r"(?i)\bYuri\b|\bVernek\b|Uberl.ndia|/home/[A-Za-z0-9_.-]+")
-        self.assertIn('"name": learned.get("name", USER_SETTINGS["name"])', source["llm.py"])
+        self.assertIn('"name": USER_SETTINGS["name"] or learned.get("name", "")', source["llm.py"])
         self.assertIn('"preferred_weather_city": USER_SETTINGS["weather_city"]', source["llm.py"])
         self.assertIn('"forms_of_address": preferred_addresses(learned)', source["llm.py"])
         self.assertNotIn("Uberl" + "ândia", all_prompt_source)

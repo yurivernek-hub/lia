@@ -40,6 +40,11 @@ Window {
         error: "Error"
     })
 
+    property string accentName: "#67e8f9"
+    readonly property color selectedAccent: accentName
+    readonly property bool customAccent: accentName !== "#67e8f9"
+    readonly property var accentChannels: [selectedAccent.r * 255, selectedAccent.g * 255, selectedAccent.b * 255]
+
     readonly property var cores: ({
         sleeping: [90, 105, 130],
         awakened: [60, 200, 255],
@@ -52,7 +57,10 @@ Window {
         error: [255, 90, 90]
     })
 
-    function colorCurrent() { return cores[state] || cores.sleeping }
+    function colorCurrent() {
+        return customAccent && state !== "error" && state !== "awaiting_confirmation"
+                ? accentChannels : (cores[state] || cores.sleeping)
+    }
 
     // rgba(): for Canvas only (accepts CSS text). cor(): for the
     // QML properties, which do NOT understand "rgba(...)" and turn black.
@@ -78,6 +86,7 @@ Window {
     }
 
     function handle(m) {
+        if (m.accent_color) accentName = m.accent_color
         if (m.event === "state") {
             state = m.state
             if (state === "sleeping") {

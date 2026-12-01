@@ -1,0 +1,7 @@
+{
+  "uuid": "lia-desktop@yurivernek-hub.github.io",
+  "name": "LIA Desktop",
+  "description": "Places LIA's Qt background and conversation panel in GNOME Shell.",
+  "shell-version": ["49", "50", "51"],
+  "version": 1
+}

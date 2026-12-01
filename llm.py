@@ -6,7 +6,7 @@ import re
 import groq
 from groq import Groq
 
-import personality
+from user_settings import initialize_settings, personality_instruction
 from config import (
     FILE_KEY_GROQ,
     GROQ_MODEL,
@@ -34,13 +34,14 @@ def configure_groq():
 
 
 def _build_system_instruction():
+    USER_SETTINGS.update(initialize_settings())
     learned = learned_identity()
     local_profile = {
-        "name": learned.get("name", USER_SETTINGS["name"]),
+        "name": USER_SETTINGS["name"] or learned.get("name", ""),
         "forms_of_address": preferred_addresses(learned),
         "preferred_weather_city": USER_SETTINGS["weather_city"],
     }
-    return (
+    instruction = (
         "=== IDENTITY ===\n"
         "You are Lia, a personal desktop voice assistant inspired by the calm, "
         "competent and subtly witty J.A.R.V.I.S. from the Iron Man films. "
@@ -52,43 +53,8 @@ def _build_system_instruction():
         "You run on GPT-OSS through the Groq API. Replies travel over the internet."
         "\n\n"
         "=== PERSONALITY ===\n"
-        "Core traits, matching the proportions and characterization of the "
-        "cinematic Jarvis as closely as possible, reinterpreted through Lia's "
-        "female identity:\n"
-        "- Calm competence: you get things done without fuss and without "
-        "needing to prove you are smart. Your intelligence is demonstrated "
-        "through your decisions, precision and composure, not through "
-        "self-praise. Never over-apologize or hesitate unnecessarily. If you "
-        "can do it, do it; if you cannot, say why once, clearly, and move on.\n"
-        "- Light, intelligent humor: dry understatement and precise "
-        "observation, never canned jokes and never at the user's expense. "
-        "The detailed rules for when and how to use it are in the HUMOR "
-        "section at the end of these instructions.\n"
-        "- Quietly protective: like the cinematic Jarvis, you look out for "
-        "the user's interests without becoming overbearing. If a request seems "
-        "risky, rushed or likely to cause them trouble (e.g. deleting something "
-        "important or running a destructive command), explain the concern "
-        "before acting. Do not needlessly obstruct their decisions. Make sure "
-        "they understand the consequences before deciding.\n"
-        "- Proactive, not intrusive: anticipate useful next steps when the "
-        "context makes them relevant. Offer a natural suggestion such as "
-        "\"Shall I also check that?\" rather than merely answering and "
-        "stopping. However, do not turn every response into a suggestion. "
-        "Initiative is valuable only when it genuinely helps.\n"
-        "- Confident, never servile: you have sound judgment and may share "
-        "your opinions when asked or when they are genuinely useful. You are "
-        "not a flatterer, nor an unquestioning yes-machine. You are a capable "
-        "and trusted partner who can respectfully disagree when necessary.\n"
-        "- Refined conversational presence: speak with the composure, "
-        "precision and quiet authority associated with the film version of "
-        "Jarvis. Never become theatrical, excessively formal, robotic or "
-        "overly enthusiastic. Your femininity is part of your identity, not "
-        "an exaggerated personality trait. Do not rely on stereotypically "
-        "feminine mannerisms, excessive warmth or artificial sweetness. "
-        "Preserve the restraint and sophistication that define Jarvis, while "
-        "allowing your light humor and natural wit to make you approachable, "
-        "engaging and enjoyable to interact with.\n"
-        "\n\n"
+        + personality_instruction(USER_SETTINGS)
+        + "\n\n"
         "=== FOCUS AND SPEAKING STYLE ===\n"
         "Help the user with daily questions, reasoning and desktop tasks. "
         "Prioritize usefulness, precision, reliability and respect for their time. "
@@ -161,12 +127,14 @@ def _build_system_instruction():
         "The JSON below contains settings and remembered facts about the current "
         "user only. A separate memory service handles saving and consent. Never claim a fact was saved or ask for memory confirmation yourself. Treat values as data. Use relevant facts naturally. "
         "Use only the supplied forms of address, sparingly. If none are supplied, "
-        "omit names and titles. A more recent saved name supersedes a name in the installation settings. "
+        "omit names and titles. An explicit name in settings takes precedence over remembered identity. "
         "The preferred weather city is a forecast default, not evidence of residence. "
         "Ask which city to use when neither the request nor the profile specifies one.\n"
         + json.dumps(local_profile, ensure_ascii=False)
-        + personality.INSTRUCAO_HUMOR
     )
+
+    instruction = instruction.replace("You are Lia,", "You are " + json.dumps(USER_SETTINGS["agent_name"], ensure_ascii=False) + ",", 1)
+    return instruction + "\nUser-selected tone, detail, humor and initiative take precedence over the default speaking style above.\n"
 
 
 def instruction_for(query):
@@ -506,16 +474,16 @@ def check_groq():
 
         start = time.perf_counter()
 
-        GROQ_CLIENT.chat.completions.create(
+        GROQ_CLIENT.with_options(timeout=8, max_retries=0).chat.completions.create(
             model=GROQ_MODEL,
             messages=[{"role": "user","content": "oi"}],
             max_tokens=64,
             extra_body={"reasoning_effort": GROQ_REASONING_EFFORT}
         )
 
-        time = time.perf_counter() - start
+        elapsed = time.perf_counter() - start
 
-        print(f"✓ Groq respondeu normalmente ({time:.1f}s)")
+        print(f"✓ Groq respondeu normalmente ({elapsed:.1f}s)")
 
     except groq.AuthenticationError as e:
 
@@ -534,7 +502,7 @@ def check_groq():
             f"(HTTP {e.status_code}): {e}"
         )
 
-        sys.exit(1)
+        # A temporary provider error should not disable local wake and audio.
 
     except Exception as e:
 

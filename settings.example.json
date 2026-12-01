@@ -4,5 +4,12 @@
   "form_of_address": "",
   "weather_city": "",
   "news_region": "en-US",
-  "speech_language": "en"
+  "speech_language": "en",
+  "agent_name": "Lia",
+  "tone": "Warm and natural",
+  "detail_level": "50",
+  "humor_level": "50",
+  "initiative_level": "50",
+  "personality_notes": "",
+  "accent_color": "#67e8f9"
 }
