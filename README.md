@@ -42,7 +42,7 @@ The installer has package lists for Arch Linux, Fedora, Debian 13, and Ubuntu 26
 Clone the repository and run the installer as your regular desktop user:
 
 ```bash
-git clone https://github.com/yurivernek-hub/LIA.git
+git clone https://github.com/yurivernek-hub/lia.git
 cd lia
 bash install.sh
 ```
