@@ -1,152 +1,172 @@
 # LIA
 
-**LIA** is a voice-controlled desktop assistant for Linux created by Yuri Vernek. Say the wake word, speak naturally, and LIA listens, thinks, talks back, and can act on your system: open apps, manage files, run commands, search the web, and show the weather or the news right on your desktop.
+LIA is a voice-controlled desktop assistant for Linux, created by Yuri Vernek. It listens for **“Hey, Lia”**, transcribes speech, responds through a conversational AI, and can perform supported desktop tasks. A floating panel and an animated desktop background provide visual feedback while LIA listens and responds.
 
-It was built to feel like a real assistant living in your computer rather than a chat window: a live animated background reacts to your voice, a small floating panel lets you type or confirm actions, and everything happens hands-free.
-
-> **Platform:** Linux on Wayland. The KDE Plasma 6 integration is the established path. The GNOME Shell 49–51 integration is experimental.
+The project is written primarily in Python, with a Qt/C++ desktop background and desktop-specific integration for KDE Plasma and GNOME.
 
 ## Features
 
-- **Wake word activation**: hands-free "hey Lia" detection using [openWakeWord](https://github.com/dscripka/openWakeWord).
-- **Speech-to-text**: transcribes your commands, in the cloud or locally.
-- **Conversational AI**: streaming responses with short-term conversation history.
-- **Text-to-speech**: natural offline voice powered by [Piper](https://github.com/rhasspy/piper).
-- **Tool use**: the assistant can
-  - open applications,
-  - create, read and list files inside a sandboxed workspace,
-  - run shell commands,
-  - search the web,
-  - show weather forecasts and news headlines.
-- **Safe by design**: actions that change your system ask for confirmation first, by voice or with a button. File access is restricted to allowed folders, and `sudo` is never used.
-- **Long-term memory**: LIA can recognize durable preferences in conversation and retrieve saved facts by topic. You can also explicitly save, list, correct and delete facts.
-- **Desktop integration**: an animated, voice-reactive wallpaper layer (C++/Qt6 with Layer Shell) and a floating panel (PySide6/QML) that positions itself intelligently across monitors through a KWin script.
-
-## Run it your way
-
-LIA supports two modes:
-
-| Mode | Language model and speech recognition | Best for |
-| --- | --- | --- |
-| **API** | [Groq](https://groq.com) (chat, tool calling, Whisper) | Fast responses on any hardware |
-| **Local** | Models running on your own machine (e.g. via [Ollama](https://ollama.com)) | Privacy and offline use |
-
-Text-to-speech and wake word detection always run locally.
+- **Voice interaction:** local wake-word detection and offline speech synthesis, with speech recognition and conversational AI provided by Groq.
+- **Desktop controls:** open installed applications, manage files in approved folders, and run supported shell commands. Actions that can change the system require confirmation.
+- **Web and information tools:** web search, weather forecasts, news headlines, calendar queries, and reminders.
+- **Background tasks:** run multi-step tasks while returning to wake-word listening, with progress and results surfaced in the interface.
+- **Personal memory:** save, retrieve, correct, and delete facts; choose automatic, confirmation-based, or manual memory handling.
+- **Desktop interface:** a floating panel for text input, confirmations, settings, and memory management, plus an animated, voice-reactive desktop background.
+- **Account connections:** configure and authorize Google and Microsoft services from the Connections tab. Current connections verify and store access locally; cloud content is not yet available as LIA voice tools or periodic sync.
 
 ## How it works
 
-LIA is split into independent processes that talk to each other over a local UNIX socket and D-Bus:
-
-```
- microphone ──► core (Python) ──── UNIX socket ────► floating panel (PySide6 + QML)
-                  │                      └─────────► desktop background (C++ / Qt6 + QML)
-                  ├─► LLM + tools (Groq API or local model)
-                  └─► Piper TTS ──► speakers
-
- KWin script ──── D-Bus ────► panel + background (window placement and monitor awareness)
-```
-
-| Component | Technology | Role |
+| Component | Implementation | Purpose |
 | --- | --- | --- |
-| Core (`jarvisb.py`) | Python 3 | Wake word, microphone, speech-to-text, LLM, tools, voice |
-| Panel (`interface/`) | Python, PySide6, QML | Floating window to type, confirm actions and see responses |
-| Background (`background/`) | C++, Qt6, QML, LayerShellQt | Animated desktop layer with an orb and widgets |
-| KWin script | JavaScript (KWin 6) | Places the panel and detects free or busy monitors |
+| Assistant core | Python (`jarvisb.py`) | Coordinates wake word, audio, conversations, tools, reminders, and background tasks |
+| Conversation and speech recognition | Groq API | GPT-OSS conversation and Whisper transcription |
+| Wake word and speech output | openWakeWord and Piper, running locally | Detects “Hey, Lia” and speaks responses offline |
+| Floating interface | Python, PySide6, and QML | Text input, confirmations, settings, and status |
+| Desktop background | C++, Qt 6, QML, and LayerShellQt | Animated desktop scene and information widgets on KDE |
+| Desktop integration | KWin script or GNOME Shell extension | Positions the panel and integrates the desktop experience |
+| Local communication | UNIX socket and D-Bus | Sends events between the core and desktop interface |
 
-## Install LIA
+LIA currently requires an internet connection and a Groq API key for its language model, speech recognition, and web search. Wake-word detection and text-to-speech run locally after setup.
 
-Use a 64-bit x86 Linux computer with KDE Plasma 6 or GNOME Shell 49–51 running on Wayland, a microphone, speakers and an internet connection. The installer detects your distribution and installs its system packages automatically. The package lists target Arch, Fedora KDE, Debian 13 and Ubuntu 26.04 (Kubuntu with Plasma 6). Run the installer from the desktop session you intend to use.
+## Requirements
 
-Clone the repository (or download and extract its ZIP), open a terminal in its folder, and run:
+- 64-bit x86 (`x86_64`) Linux
+- Wayland session with **KDE Plasma 6** or **GNOME Shell 49–51**
+- Microphone, speakers, and an internet connection
+- A Groq API key
+
+The installer has package lists for Arch Linux, Fedora, Debian 13, and Ubuntu 26.04. Other distributions may work, but their system dependencies must be installed manually. KDE Plasma is the established desktop integration; GNOME support is available through its desktop extension.
+
+## Installation
+
+Clone the repository and run the installer as your regular desktop user:
 
 ```bash
 git clone https://github.com/yurivernek-hub/LIA.git
-cd LIA
+cd lia
 bash install.sh
+```
+
+The installer installs system dependencies, creates a Python 3.11 virtual environment, installs the packages in [`requirements.txt`](requirements.txt), downloads the wake-word and Piper voice assets, and prepares the desktop integration. KDE builds the Qt background; GNOME installs the LIA Desktop extension. The initial setup downloads several hundred megabytes and may ask for your password to install system packages.
+
+Start LIA from the same Wayland desktop session:
+
+```bash
 bash run.sh
 ```
 
-The installer asks for your system password to install the compiler and audio dependencies. On KDE, it also installs CMake, Qt development files, LayerShellQt and KDE calendar tools. On Arch, this package step also offers a full system upgrade. The installer obtains Python 3.11, creates the project’s `.venv` and installs the packages in [requirements.txt](requirements.txt). The launcher uses that environment automatically, so there is no activation step. The installer then downloads and checks the Piper voice and the openWakeWord audio models, and prepares the desktop integration. The first install downloads several hundred megabytes.
+On first launch, LIA prompts for a Groq API key and stores it in `~/.config/jarvisb/env` with owner-only permissions. You can also set `GROQ_API_KEY` in the environment. Create a key at [console.groq.com/keys](https://console.groq.com/keys).
 
-On first launch LIA asks for your [Groq API key](https://console.groq.com/keys) and stores it in `~/.config/jarvisb/env` with restricted permissions. You can also provide it through the `GROQ_API_KEY` environment variable. Say **Hey, Lia** when the terminal says it is listening. Open the settings with `bash run.sh --settings`.
+After updating the repository, rerun `bash install.sh` to refresh dependencies and rebuild desktop components. If system packages are already installed, use `bash install.sh --skip-system`.
 
-Run `bash install.sh` again after pulling an update to refresh dependencies, downloads and the native build. If the system packages are already installed, use `bash install.sh --skip-system`.
+### Open settings
 
-### GNOME desktop
+Run the settings panel without starting the assistant:
 
-In GNOME Shell 49, 50 or 51 on Wayland, the installer installs the **LIA Desktop** extension for your user. It reuses the same Qt background and popup as KDE. It shows one desktop background on HDMI and uses the popup when HDMI is occupied, missing, or the extension is disabled. If GNOME does not load the extension immediately, log out and back in. You can verify that **LIA Desktop** is enabled in the Extensions app.
+```bash
+bash run.sh --settings
+```
 
-The GNOME system calendar does not use KDE's Akonadi service. The KDE calendar option requires that service.
+### GNOME notes
 
-### Offline voice
+The installer installs the **LIA Desktop** extension for the current user. If GNOME does not load it immediately, log out and back in, then check that the extension is enabled in the Extensions app. The KDE calendar integration uses KDE's Akonadi calendar service; it is not available through GNOME's system calendar.
 
-The installer downloads [the hfc_female medium model and configuration](https://huggingface.co/rhasspy/piper-voices/tree/7f7248cb2292547173368a01e70853b8cb31e605/en/en_US/hfc_female/medium) to `${XDG_DATA_HOME:-~/.local/share}/lia/voices`. Piper uses those files offline after installation. The same folder contains the [voice model card](https://huggingface.co/rhasspy/piper-voices/blob/7f7248cb2292547173368a01e70853b8cb31e605/en/en_US/hfc_female/medium/MODEL_CARD), which lists the dataset's CC BY-NC-SA 4.0 license. To choose another Piper voice, set `LIA_PIPER_MODEL` to the absolute path of its `.onnx` file and keep its matching `.onnx.json` beside it.
+## Configuration and data
 
-## Configuration
+On first launch, LIA copies [`settings.example.json`](settings.example.json) to `~/.config/jarvisb/settings.json`. Edit that private copy or use the settings panel. Available settings include:
 
-On first launch LIA creates a private copy of [settings.example.json](settings.example.json) at `~/.config/jarvisb/settings.json`. Edit that copy and restart LIA. You can set your name, preferred form of address, weather city, news region and speech recognition language. Leave the city blank to specify it when asking about the weather. An explicit name or form of address in Settings takes precedence over remembered identity; leave these fields blank to use conversational preferences.
+- User name, preferred form of address, and assistant name
+- Conversation tone, detail, humor, initiative, and additional style notes
+- Memory mode (`auto`, `ask`, or `manual`)
+- Weather city, news region, speech recognition language, and interface accent color
 
-LIA stores personal memories in `~/.config/jarvisb/memories.json` and the learned profile in `~/.config/jarvisb/profile.json`. On upgrade it imports the previous project-local JSON files when the corresponding private file is missing. The originals remain as ignored backups. The API key stays in the separate private `env` file. Model, voice and desktop defaults are in `config.py`.
+The settings panel also has a Memory tab for reviewing, correcting, and deleting saved memories. Identity and style settings are reloaded during use; changes to the wake phrase are not supported because it is tied to the trained wake-word model.
+
+Private application data is stored under `~/.config/jarvisb/`:
+
+| File or directory | Contents |
+| --- | --- |
+| `settings.json` | User and assistant preferences |
+| `memories.json` | Personal memory records |
+| `profile.json` | Learned profile fields |
+| `env` | Groq API key, when entered in the app |
+| `oauth/` | Google and Microsoft client configuration and local authorization grants |
+
+The application imports legacy project-local memory and profile JSON files when the corresponding private files do not exist. It leaves those originals in place. LIA's default file workspace is `~/jarvisb_workspace`; file tools are restricted to that workspace and selected standard user folders.
 
 ### Personal memory
 
-In the default `auto` mode, LIA sends the full current message and recent conversation context to Groq for memory analysis. One pass extracts possible facts, and a second checks their owner, meaning, durability and permission against the same conversation. For a bare name or place, LIA also checks whom the preceding question was about before retaining the answer. “I live in Recife” can update your city immediately. If you tell LIA that someone else said those same words, their city does not belong in your profile. Ambiguous claims are skipped. In `ask` mode you can accept the proposed facts together in your next reply.
+Memory handling can be configured in Settings:
 
-Set `memory_mode` in your private settings to `ask` to confirm every suggestion or `manual` to disable automatic analysis. Explicit commands work in all three modes, by voice or text:
+- `auto`: analyze conversation for durable personal facts and save suitable suggestions.
+- `ask`: present suggestions for confirmation.
+- `manual`: do not analyze conversations automatically; explicit memory commands remain available.
 
-- “Remember that I play the cello” or “Lembre-se que eu toco violoncelo”.
-- “List my memories” or “Liste minhas memórias” to see the numbered facts.
-- “Correct memory 2 to I play the violin” or “Corrija a memória 2 para eu toco violino”.
-- “Delete memory 2” or “Esqueça que eu toco violino”.
+You can ask LIA to remember a fact, list memories, correct a numbered memory, or forget a memory. Credentials are not stored as personal memories. Saved facts are used when relevant to a conversation, and deleting or correcting a memory clears the current conversation history to prevent reuse of its old text.
 
-The version 2 JSON groups name, home city, school and preferred form of address under `person`. Each field is either null or an object containing `value`, `id`, `date`, `source` and `topics`. Other accepted facts go into the categorized `memories` list. A new home city replaces the old value under the same number. Old lists are still readable and are upgraded on the next write without guessing which facts describe the user. Chat and task prompts receive up to three matching facts. Listing memories reads the private file directly. Editing or deleting a fact clears the current chat history so the old text is not reused in the next turn. Older project-local backups are separate from the active memory file.
+## Google and Microsoft connections
 
-The local regression suite runs with `python -m unittest discover -s tests`. To evaluate speaker attribution using the configured Groq model, run `LIA_LIVE_MEMORY_TESTS=1 python -m unittest discover -s tests -p test_memory_semantics.py` in the LIA environment. The live evaluation sends synthetic conversations and uses API quota.
+Open **Settings → Connections** to manage individual service connections. Provider setup is required before connecting:
 
-## Usage examples
+- **Google:** Create an OAuth client with the **Desktop app** type in [Google Cloud Console](https://console.cloud.google.com/auth/clients), configure the consent screen, enable the APIs you need, and import the client JSON in LIA. Add your account as a test user if the consent screen is in testing.
+- **Microsoft:** Register an application in [Microsoft Entra](https://entra.microsoft.com/), enable the **Mobile and desktop applications** platform with redirect URI `http://localhost`, and enter the application (client) ID in LIA. Configure delegated Microsoft Graph permissions for the services you plan to authorize.
 
-- *"Hey Lia, open Firefox."*
-- *"What's the weather like today?"*
-- *"Show me the latest news about technology."*
-- *"Create a file called notes.txt with my shopping list."*
-- *"Remember that my sister's birthday is in March."*
+Connect and approve each service individually. The Connections tab can test authorization and remove LIA's local grant. Removing a local grant does not revoke consent from the provider account; revoke that separately in Google or Microsoft account settings.
 
-## Project structure
+Available connection entries include Gmail, Google Calendar, Classroom, Drive, Outlook, Outlook Calendar, and OneDrive. At this stage, connecting an account verifies access and stores its grant locally; LIA does not yet use this cloud content in voice requests or synchronize it periodically. Calendar queries in the assistant use calendars exposed by KDE Akonadi.
 
-```
+## Voice assets and licensing
+
+The installer downloads a Piper English voice model and its configuration to `${XDG_DATA_HOME:-~/.local/share}/lia/voices`. Speech synthesis uses these files offline. The voice model has its own license; review the included model card before redistributing it. To use another Piper voice, set `LIA_PIPER_MODEL` to the absolute path of its `.onnx` model and keep the matching `.onnx.json` file beside it.
+
+## Project layout
+
+```text
 .
-├── jarvisb.py             # Entry point: wake word, listen, respond
-├── config.py              # Runtime settings
-├── llm.py                 # Language model and conversation history
-├── stt.py                 # Speech recognition
-├── speech.py              # Text-to-speech
-├── microphone.py          # Audio capture and voice activity
-├── tools.py               # Tool definitions and workspace sandbox
-├── tool_flow.py           # Tool calling and confirmation
-├── task.py                # Multi-step task execution
-├── background_tasks.py    # Background task manager
-├── memory.py              # Long-term memory and user profile
-├── calendar_tools.py      # Calendar integration
-├── web_search.py          # Web search integration
-├── reminders.py           # Reminder scheduling
-├── interface/             # Floating panel and KWin integration
-├── background/            # C++ desktop background
-└── wakeword/              # Wake word model
+├── jarvisb.py              # Main assistant process
+├── config.py               # Runtime defaults and environment setup
+├── llm.py                  # Groq conversation and response handling
+├── stt.py                  # Groq Whisper speech recognition
+├── speech.py               # Piper text-to-speech
+├── microphone.py           # Audio capture and speech activity detection
+├── tools.py                # Assistant tools and file/command safeguards
+├── tool_flow.py            # Tool execution and confirmation flow
+├── task.py                 # Multi-step task execution
+├── background_tasks.py     # Background task manager
+├── reminders.py            # Reminders and scheduled announcements
+├── personal_memory.py      # Personal memory operations
+├── memory_extraction.py    # Memory candidate extraction and checks
+├── widgets.py              # Weather and news data/widgets
+├── web_search.py           # Groq-powered web search
+├── calendar_tools.py       # KDE Akonadi calendar queries
+├── interface/              # PySide6 panel, settings, and KWin integration
+├── background/             # Qt/C++ animated desktop background
+├── gnome/                  # GNOME Shell extension
+├── packaging/              # Distribution system package lists
+└── tests/                  # Unit tests for memory and settings behavior
 ```
 
-### Settings panel
+## Development
 
-Run `bash run.sh --settings` from the LIA folder. The panel saves identity, conversation style, memory mode and panel accent color to the private settings directory. Identity and conversation style are reloaded for each response, and memory mode for each new observation. Restart LIA once after installing this version. The wake phrase remains **Hey, Lia** because it uses a trained wake word model. Accent color previews in the settings panel and applies to the desktop reactor and pop-up on the next interaction after saving.
+The application targets Python 3.11. Runtime dependencies are pinned in [`requirements.txt`](requirements.txt); system dependencies and desktop build steps are handled by [`install.sh`](install.sh) and [`packaging/system-packages.sh`](packaging/system-packages.sh).
 
-The Memory tab lists real saved memories. Corrections and deletions are immediate and use the same lock and JSON schema as conversation memory. The Connections tab can query the KDE calendar asynchronously. Desktop alarm control is pending.
+Run the local test suite with:
 
-### Connect Google and Microsoft accounts
+```bash
+python -m unittest discover -s tests
+```
 
-Open **Connections**, choose **Manage connection** for a service, and set up its provider once:
+The speaker-attribution memory evaluation can optionally call the configured Groq model and use API quota:
 
-- **Google:** In [Google Cloud](https://console.cloud.google.com/auth/clients), configure the consent screen, enable the APIs you will use, and create an OAuth client of type **Desktop app**. If the consent screen is in testing, add your account as a test user. Download the client JSON and use **Import Desktop client JSON** in Lia.
-- **Microsoft:** In [Microsoft Entra](https://entra.microsoft.com/), register an application for the account types you want to connect, including personal accounts if needed. Add the **Mobile and desktop applications** platform with the redirect URI `http://localhost`. Add the delegated Microsoft Graph permissions for the services you use: `Mail.ReadBasic` (Outlook), `Calendars.ReadBasic` (Outlook Calendar), or `Files.Read` (OneDrive). Enter its **Application (client) ID** in Lia.
+```bash
+LIA_LIVE_MEMORY_TESTS=1 python -m unittest discover -s tests -p test_memory_semantics.py
+```
 
-Select **Connect** and approve access on the provider's website. **Test access** refreshes the saved authorization and checks that the service responds. Gmail, Calendar, Classroom, Drive, Outlook, Outlook Calendar and OneDrive are authorized individually. This version verifies access and stores the connection locally. Cloud content is not yet wired into Lia's voice tools or periodic synchronization.
+## Example requests
 
-Lia stores app configuration and grants in `~/.config/jarvisb/oauth/` with owner-only file permissions. **Remove local access** deletes the service's local grant. You can separately revoke the app's consent on the provider's account page.
+- “Hey, Lia, open Firefox.”
+- “What's the weather like today?”
+- “Search the web for the latest Linux news.”
+- “Create a file called notes.txt with my shopping list.”
+- “Remind me to call Alex in 30 minutes.”
+- “Remember that I play the cello.”
