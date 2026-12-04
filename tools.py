@@ -146,7 +146,7 @@ def set_cancellation(function):
 
 def _cancelled():
 
-    function = getattr(_context,"cancelado",None)
+    function = getattr(_context,"cancelled",None)
 
     try:
         return bool(function and function())

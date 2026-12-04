@@ -206,13 +206,15 @@ class RunningTask:
 
             self.step_current = data.get("description") or ""
 
-            if data.get("ferramenta") in TECHNICAL_TOOLS:
+            tool = data.get("tool") or ""
+
+            if tool in TECHNICAL_TOOLS:
                 self.used_command = True
 
             self.steps_info.append({
                 "n": data.get("n"),
                 "description": data.get("description") or "",
-                "ferramenta": data.get("ferramenta") or "",
+                "tool": tool,
                 "success": None,
             })
 
@@ -222,7 +224,7 @@ class RunningTask:
                 state="step",
                 n=data.get("n"),
                 description=data.get("description") or "",
-                tool=data.get("ferramenta") or "",
+                tool=tool,
             )
 
         elif type == "result":
@@ -506,7 +508,7 @@ class ManagerOfTasks:
 
         def execute(mic_stream):
 
-            confirmer = ForegroundVoiceConfirmer(
+            confirmer = VoiceConfirmer(
                 self.control,
                 mic_stream,
                 prefix="About the background task: "
