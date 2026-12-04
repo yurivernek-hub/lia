@@ -6,9 +6,8 @@ from config import FILE_KEY_GROQ
 
 
 def _read_key_of_file(path,variable="GROQ_API_KEY"):
-    """
-    Lê uma variável (padrão GROQ_API_KEY) de um arquivo no formato
-    KEY=value (accepts a leading "export ", quotes, and comments starting with #).
+    """Read a variable (GROQ_API_KEY by default) from a KEY=value file. Accept a leading
+    "export ", quotes and comments starting with #.
     """
 
     if not os.path.isfile(path):
@@ -16,13 +15,13 @@ def _read_key_of_file(path,variable="GROQ_API_KEY"):
 
     try:
 
-        modo = os.stat(path).st_mode & 0o777
+        mode = os.stat(path).st_mode & 0o777
 
-        if modo & 0o077:
+        if mode & 0o077:
 
             print(
                 f"[!] {path} está legível por outros usuários "
-                f"(permissão {oct(modo)}). Recomendo: "
+                f"(permissão {oct(mode)}). Recomendo: "
                 f"chmod 600 {path}"
             )
 
@@ -38,9 +37,9 @@ def _read_key_of_file(path,variable="GROQ_API_KEY"):
                 if line.startswith("export "):
                     line = line[len("export "):].strip()
 
-                name,separador,value = line.partition("=")
+                name,separator,value = line.partition("=")
 
-                if separador and name.strip() == variable:
+                if separator and name.strip() == variable:
                     return value.strip().strip("\"'")
 
     except Exception as e:
@@ -89,9 +88,8 @@ def _save_key_in_file(path,key,variable="GROQ_API_KEY"):
 
 
 def load_key_optional(variable):
-    """
-    Chave que pode não existir (ex: TAVILY_API_KEY): variável de
-    ambiente ou arquivo de configuração, sem perguntar nada.
+    """Look up an optional key such as TAVILY_API_KEY in the environment or configuration
+    file without prompting.
     """
 
     key = os.environ.get(variable,"").strip()
@@ -103,10 +101,8 @@ def load_key_optional(variable):
 
 
 def load_key_groq():
-    """
-    Ordem: variável de ambiente > arquivo de configuração > pergunta
-    uma vez no terminal (sem mostrar o que é digitado) e salva no
-    arquivo pras próximas execuções.
+    """Try the environment, then the configuration file. Otherwise prompt once in the
+    terminal without echo and save the key for future runs.
     """
 
     key = os.environ.get("GROQ_API_KEY","").strip()

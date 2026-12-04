@@ -1,16 +1,10 @@
-"""
-Integração com o KDE Plasma (Wayland nativo, sem XWayland).
+"""KDE Plasma integration on native Wayland without XWayland.
 
-No Wayland uma janela comum não escolhe a própria posição nem fica
-"sempre por cima": quem decide é o compositor (KWin). Aqui:
-
-1) garantir_regra(): cria/atualiza uma regra de janela do KWin
-   ("jarvisb") com posicionamento centralizado, sempre por cima, sem
-   borda, fora da barra de tarefas e sem roubar o foco.
-2) carregar_script(): carrega um pequeno script no KWin que
-   posiciona o painel no monitor onde está o cursor (o último que
-   você mexeu): centralizado na horizontal e perto do topo. Se o
-   script falhar, vale o posicionamento "centrado" da regra.
+KWin controls window position and stacking on Wayland. ensure_rule() creates or updates
+the jarvisb rule for a centered, borderless, always-on-top window outside the taskbar that
+does not steal focus. load_script() loads a KWin script to position the panel near the top
+and centered horizontally on the monitor under the cursor. If the script fails, the
+centered window rule applies.
 """
 
 import os
@@ -54,13 +48,13 @@ def _run(arguments):
         return ""
 
 
-VERSAO_RULE = "3"
+RULE_VERSION = "3"
 
 GROUP_ENVIRONMENT = "jarvisb-ambiente"
 
 
 def ensure_rule():
-    """Cria/atualiza as regras de janela. Devolve True se estão em vigor."""
+    """Create or update the window rules and return True when they are in effect."""
 
     if not _in_kde():
         return False
@@ -77,14 +71,14 @@ def ensure_rule():
     def write_key(group,key,value):
         _run([write,"--file","kwinrulesrc","--group",group,"--key",key,value])
 
-    regras = [
+    rules = [
         r for r in read_key("General","rules").split(",") if r
     ]
 
     if (
-        GROUP in regras
-        and GROUP_ENVIRONMENT in regras
-        and read_key(GROUP,"versao") == VERSAO_RULE
+        GROUP in rules
+        and GROUP_ENVIRONMENT in rules
+        and read_key(GROUP,"versao") == RULE_VERSION
     ):
         return True
 
@@ -93,7 +87,7 @@ def ensure_rule():
     # panel receives clicks/keyboard input and moves behind when you click another
     # window; the KWin script handles that).
     panel = {
-        "versao": VERSAO_RULE,
+        "versao": RULE_VERSION,
         "Description": "Jarvis B - painel",
         "title": TITLE_WINDOW,
         "titlematch": "1",
@@ -138,24 +132,24 @@ def ensure_rule():
             write_key(group,key,value)
 
     # Keys from older versions of the panel rule.
-    for obsoleta in ("position","above","acceptfocus"):
+    for obsolete in ("position","above","acceptfocus"):
         _run([
             write,"--file","kwinrulesrc","--group",GROUP,
-            "--key",obsoleta,"--delete"
+            "--key",obsolete,"--delete"
         ])
 
     changed = False
 
     for group in (GROUP,GROUP_ENVIRONMENT):
 
-        if group not in regras:
-            regras.append(group)
+        if group not in rules:
+            rules.append(group)
             changed = True
 
     if changed:
 
-        write_key("General","rules",",".join(regras))
-        write_key("General","count",str(len(regras)))
+        write_key("General","rules",",".join(rules))
+        write_key("General","count",str(len(rules)))
 
     _run([
         "dbus-send","--session","--type=method_call",
@@ -166,7 +160,7 @@ def ensure_rule():
 
 
 def load_script(path_js):
-    """Carrega (ou recarrega) o script de posição. Devolve (ok, detalhe)."""
+    """Load or reload the positioning script and return success and details."""
 
     if not _in_kde():
         return False,"não é KDE"
@@ -191,35 +185,35 @@ def load_script(path_js):
         f"string:{path_js}",f"string:{GROUP}"
     ])
 
-    achado = re.search(r"int32\s+(-?\d+)",output)
+    match = re.search(r"int32\s+(-?\d+)",output)
 
-    if not achado or int(achado.group(1)) < 0:
+    if not match or int(match.group(1)) < 0:
         return False,f"loadScript falhou: {output or _LAST_ERROR}"
 
-    number = achado.group(1)
+    number = match.group(1)
 
-    for objeto in (f"/Scripting/Script{number}",f"/{number}"):
+    for obj in (f"/Scripting/Script{number}",f"/{number}"):
 
-        retorno = _run(base + [objeto,"org.kde.kwin.Script.run"])
+        return_value = _run(base + [obj,"org.kde.kwin.Script.run"])
 
-        if "method return" in retorno:
+        if "method return" in return_value:
             return True,""
 
     return False,f"run falhou: {_LAST_ERROR}"
 
 
 def log_script(how_many=8):
-    """Últimas mensagens do script (print() do KWin vai pro journal)."""
+    """Latest script messages. KWin sends print() output to the journal."""
 
     journalctl = shutil.which("journalctl")
 
     if not journalctl:
         return []
 
-    for escopo in (["--user"],[]):
+    for scope in (["--user"],[]):
 
         output = _run(
-            [journalctl] + escopo + [
+            [journalctl] + scope + [
                 "-b","-r","-n",str(how_many),"-g","jarvisb:",
                 "--no-pager","-o","cat"
             ]

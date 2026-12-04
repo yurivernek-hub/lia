@@ -1,17 +1,12 @@
-"""
-Rotina matinal da Lia: apresentação falada ao iniciar a sessão, com
-cartões na tela sincronizados com a speech.
+"""LIA's spoken morning briefing displays cards synchronized with speech at session startup.
 
-O modelo devolve o briefing em BLOCOS (saudação, clima, agenda de hoje,
-agenda de amanhã, encerramento). Os blocos entram na fila de voz e cada
-cartão aparece no instante em que o áudio do SEU bloco começa a tocar
-(speech.py: ao_comecar). Os dados dos cartões não são inventados:
-  - clima: vem direto da Open-Meteo (widgets.buscar_clima);
-  - agenda: o modelo extrai os itens do texto do konsolekalendar, e o
-    Python só aceita o item se o título aparecer MESMO nesse texto.
+The model returns blocks for greeting, weather, today's schedule, tomorrow's schedule and
+closing. Queue the blocks and display each card when its audio starts. Weather data comes
+directly from Open-Meteo. For the schedule, the model extracts entries from
+konsolekalendar output and Python accepts titles only when present in the source text.
 
-Ao terminar de falar a Lia volta a dormir (estado "sleeping") e os
-cartões saem sozinhos, como em qualquer outra interação.
+After playback, LIA returns to the sleeping state and cards disappear as in other
+interactions.
 """
 
 import json
@@ -48,7 +43,7 @@ MAX_ITEMS_SCHEDULE = 8
 
 def briefing_instruction():
     settings = initialize_settings()
-    return (INSTRUCAO.replace("You are Lia,", "You are " + json.dumps(settings["agent_name"]) + ",", 1)
+    return (INSTRUCTION.replace("You are Lia,", "You are " + json.dumps(settings["agent_name"]) + ",", 1)
             + "\nThe following user-selected style overrides default personality guidance above.\n"
             + personality_instruction(settings))
 
@@ -68,7 +63,7 @@ def _query_weather():
         return {"success": False, "error": str(e)}
 
 
-INSTRUCAO = """
+INSTRUCTION = """
 You are Lia, a personal voice assistant inspired by J.A.R.V.I.S.
 
 Prepare a natural, concise spoken morning briefing for the moment
@@ -199,13 +194,12 @@ def _norm(text):
 
 
 def _items_valid(items, text_raw):
-    """
-    Trava contra invenção: só passa o item cujo título aparece de fato no
-    texto do calendário. Hora fora do formato HH:MM vira "" (dia inteiro).
+    """Accept only titles present in the calendar text. A time outside HH:MM becomes an empty
+    string (all-day event).
     """
 
     base = _norm(text_raw)
-    vistos = set()
+    seen = set()
     output = []
 
     for item in items or []:
@@ -218,18 +212,18 @@ def _items_valid(items, text_raw):
         if not title or _norm(title) not in base:
             continue
 
-        hora = str(item.get("time", "")).strip()
+        clock_time = str(item.get("time", "")).strip()
 
-        if not re.fullmatch(r"\d{1,2}:\d{2}", hora):
-            hora = ""
+        if not re.fullmatch(r"\d{1,2}:\d{2}", clock_time):
+            clock_time = ""
 
-        key = (hora, _norm(title))
+        key = (clock_time, _norm(title))
 
-        if key in vistos:
+        if key in seen:
             continue
 
-        vistos.add(key)
-        output.append({"time": hora, "title": title})
+        seen.add(key)
+        output.append({"time": clock_time, "title": title})
 
     output.sort(key=lambda i: i["time"].zfill(5))
 
@@ -267,7 +261,7 @@ def _card_schedule(title, items):
 
 
 def _build_blocks(plan, schedule, weather):
-    """Lista de (texto falado, função que mostra o cartão ou None)."""
+    """List of spoken text paired with the card display callback or None."""
 
     greeting = _text(plan.get("saudacao"))
 
@@ -326,18 +320,18 @@ def _build_blocks(plan, schedule, weather):
 
 
 def _presentation_fallback(now):
-    hora = now.hour
+    clock_time = now.hour
 
-    if hora < 12:
+    if clock_time < 12:
         greeting = "Good morning"
-    elif hora < 18:
+    elif clock_time < 18:
         greeting = "Good afternoon"
     else:
         greeting = "Good evening"
 
     greeting += address_suffix()
 
-    alternativas = [
+    alternatives = [
         f"{greeting}. I couldn't prepare your full "
         "briefing this time, but I'm here whenever you need me. "
         "Just say Hey, Lia.",
@@ -350,13 +344,12 @@ def _presentation_fallback(now):
         "Just say Hey, Lia whenever you need me."
     ]
 
-    return random.choice(alternativas)
+    return random.choice(alternatives)
 
 
 def _wait_interface(limit=WAIT_INTERFACE):
-    """
-    Os cartões só aparecem se a interface já estiver conectada ao socket
-    (o cliente novo só recebe o último estado, não os widgets perdidos).
+    """Cards appear only when the interface is connected to the socket. New clients receive
+    the latest state but do not replay missed widgets.
     """
 
     if not (
@@ -365,12 +358,12 @@ def _wait_interface(limit=WAIT_INTERFACE):
     ):
         return
 
-    if bus.has_clientes():
+    if bus.has_clients():
         return
 
     start = time.time()
 
-    while not bus.has_clientes():
+    while not bus.has_clients():
 
         if time.time() - start > limit:
             print("[rotina] Interface não conectou; falando sem cartões.")
@@ -383,7 +376,7 @@ def _wait_interface(limit=WAIT_INTERFACE):
 
 
 def _action_of_block(text, card, first):
-    """O que a tela faz quando o áudio deste bloco começa."""
+    """Update the screen when this block starts playing."""
 
     def action():
 
@@ -402,13 +395,13 @@ def _action_of_block(text, card, first):
 
 def _speak_blocks(voice, blocks):
 
-    sincrono = getattr(voice, "suporta_sincronia", False)
+    synchronized = getattr(voice, "supports_synchronization", False)
 
     for i, (text, card) in enumerate(blocks):
 
         action = _action_of_block(text, card, i == 0)
 
-        if sincrono:
+        if synchronized:
             # queue everything; each card appears when its audio starts
             voice.speak(text, on_start=action)
         else:
@@ -423,7 +416,7 @@ def _speak_blocks(voice, blocks):
 
 def execute_routine_morning(voice):
 
-    iniciou = False
+    started = False
 
     try:
         boot_id = Path(
@@ -441,7 +434,7 @@ def execute_routine_morning(voice):
                 print("[rotina] Apresentação já realizada neste boot.")
                 return
 
-        iniciou = True
+        started = True
         now = datetime.now()
 
         emit("state", state="thinking")
@@ -483,5 +476,5 @@ def execute_routine_morning(voice):
     finally:
         # The briefing is over: Lia goes back to sleep and the cards
         # disappear on their own (as in any other interaction).
-        if iniciou:
+        if started:
             emit("state", state="sleeping")

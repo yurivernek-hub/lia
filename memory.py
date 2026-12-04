@@ -64,17 +64,17 @@ def address_suffix():
 
 def detect_preference_address(text):
 
-    candidatos = []
+    candidates = []
 
     for default in PATTERNS_ADDRESS:
 
         match = default.fullmatch(text.strip().rstrip(".!"))
         if match:
-            candidatos.append((match.start(),match.group(1)))
+            candidates.append((match.start(),match.group(1)))
 
-    if not candidatos:
+    if not candidates:
         return None
 
-    candidatos.sort(key=lambda item: item[0])
+    candidates.sort(key=lambda item: item[0])
 
-    return candidatos[-1][1].strip().capitalize()
+    return candidates[-1][1].strip().capitalize()

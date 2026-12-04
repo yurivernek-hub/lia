@@ -165,10 +165,7 @@ def evaluate_memory(instruction, payload):
 
 
 def _trim_history():
-    """
-    Aplica o limite de tamanho do histórico e garante que ele nunca
-    comece com uma mensagem "tool" órfã.
-    """
+    """Limit history size and avoid starting with an orphaned tool message."""
 
     global history
 
@@ -180,7 +177,7 @@ def _trim_history():
 
 
 def add_history(role,text):
-    """role deve ser "user" ou "assistant"."""
+    """role must be "user" or "assistant"."""
 
     global history
 
@@ -228,11 +225,9 @@ def looks_like_tool_hallucination(text):
 
 
 def _needs_tools(error,response_complete):
-    """
-    O modelo quis usar uma ferramenta (ex: pesquisar na web) num
-    caminho em que elas não foram oferecidas -> o Groq devolve "Tool
-    choice is none, but model called a tool". Se ainda não falou
-    nada, desfaz o turno e avisa o chamador pra refazer COM tools.
+    """Groq can report "Tool choice is none, but model called a tool" when the model attempts
+    a tool such as search on a path without tools. If no speech has started, undo the turn
+    and ask the caller to retry with tools.
     """
 
     text = str(error).lower()
@@ -255,14 +250,14 @@ def _needs_tools(error,response_complete):
     return True
 
 
-def process_llm_e_speak(command,voice):
-    """Devolve "ferramentas" se for preciso refazer o pedido com tools."""
+def process_llm_and_speak(command,voice):
+    """Return the tool retry signal when the request needs to be repeated with tools."""
 
     start_total = time.perf_counter()
     first_token = True
     response_complete = ""
     buffer_voice = ""
-    reason_finalizacao = None
+    finish_reason = None
 
     add_history("user",command)
 
@@ -283,15 +278,15 @@ def process_llm_e_speak(command,voice):
             stream=True
         )
 
-        for pedaco in stream:
+        for chunk in stream:
 
-            choice = pedaco.choices[0] if pedaco.choices else None
+            choice = chunk.choices[0] if chunk.choices else None
 
             if not choice:
                 continue
 
             if choice.finish_reason:
-                reason_finalizacao = choice.finish_reason
+                finish_reason = choice.finish_reason
 
             content = choice.delta.content
 
@@ -355,7 +350,7 @@ def process_llm_e_speak(command,voice):
 
         if buffer_voice:
 
-            if reason_finalizacao == "length":
+            if finish_reason == "length":
 
                 print(
                     f"\n[!] Resposta cortada pelo limite de tokens "
@@ -376,7 +371,7 @@ def process_llm_e_speak(command,voice):
 
             print(
                 f"\n[!] O modelo não gerou texto "
-                f"(finish_reason: {reason_finalizacao})."
+                f"(finish_reason: {finish_reason})."
             )
 
             if history and history[-1]["role"] == "user":
@@ -451,10 +446,7 @@ def process_llm_e_speak(command,voice):
 
 
 def check_groq():
-    """
-    Checagem rápida no boot: confirma que a chave de API existe e
-    funciona, ANTES de carregar Whisper/wake word (que são pesados).
-    """
+    """Check the API key at startup before loading the heavier Whisper and wake-word components."""
 
     if not GROQ_API_KEY:
 

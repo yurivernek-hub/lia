@@ -9,10 +9,8 @@ from utils import normalize_text
 
 
 def open_command(command):
-    """
-    Dispara um processo desacoplado (não bloqueia o Jarvis, não
-    herda o terminal dele). Recebe uma lista de argv — nunca uma
-    string com shell=True — então não há risco de injeção de shell.
+    """Start a detached process without blocking Jarvis or inheriting its terminal. Pass an
+    argument list rather than a shell command string to avoid shell interpretation.
     """
 
     try:
@@ -66,41 +64,40 @@ ALIASES_APPLICATIONS = {
 
 def _list_desktop_entries():
 
-    entradas = []
+    entries = []
 
     for directory in DIRECTORIES_DESKTOP_ENTRIES:
 
-        entradas.extend(
+        entries.extend(
             glob.glob(os.path.join(directory,"*.desktop"))
         )
 
-    return entradas
+    return entries
 
 
 def _read_field_desktop(path,field):
-    """
-    Lê um campo (ex: "Name", "Exec") da seção [Desktop Entry] de um
-    arquivo .desktop, ignorando localizações (ex: "Name[pt_BR]").
+    """Read a field such as Name or Exec from the [Desktop Entry] section of a .desktop file,
+    ignoring localized variants such as Name[pt_BR].
     """
 
     try:
 
         with open(path,"r",encoding="utf-8",errors="ignore") as f:
 
-            dentro_secao_main = False
+            inside_main_section = False
 
             for line in f:
 
                 line = line.strip()
 
                 if line.startswith("["):
-                    dentro_secao_main = (
+                    inside_main_section = (
                         line == "[Desktop Entry]"
                     )
                     continue
 
                 if (
-                    dentro_secao_main
+                    inside_main_section
                     and line.startswith(f"{field}=")
                 ):
                     return line.split("=",1)[1].strip()
@@ -112,9 +109,8 @@ def _read_field_desktop(path,field):
 
 
 def _resolve_command_desktop(exec_raw):
-    """
-    Converte o valor de "Exec=" de um .desktop num argv utilizável,
-    removendo os field codes (%u, %U, %f, %F, %c, %k, %i).
+    """Convert a .desktop Exec value into an argument list and remove field codes (%u, %U,
+    %f, %F, %c, %k, %i).
     """
 
     if not exec_raw:
@@ -134,11 +130,8 @@ def _resolve_command_desktop(exec_raw):
 
 
 def tool_open_application(name=""):
-    """
-    Abre um aplicativo instalado pelo nome, em duas etapas:
-    1) tenta o binário direto no PATH;
-    2) se não achar, procura um atalho .desktop cujo "Name" bata
-       com o nome pedido (Flatpak/Snap etc).
+    """Open an installed application by name. Try its binary on PATH, then look for a
+    .desktop shortcut whose Name matches the request (including Flatpak and Snap).
     """
 
     if not name or not name.strip():
@@ -150,15 +143,15 @@ def tool_open_application(name=""):
 
     name_normalized = normalize_text(name)
 
-    candidatos_binario = [
+    binary_candidates = [
         ALIASES_APPLICATIONS.get(name_normalized,name_normalized),
         name_normalized.replace(" ",""),
         name_normalized.replace(" ","-"),
     ]
 
-    for candidato in candidatos_binario:
+    for candidate in binary_candidates:
 
-        path_bin = shutil.which(candidato)
+        path_bin = shutil.which(candidate)
 
         if not path_bin:
             continue
@@ -176,7 +169,7 @@ def tool_open_application(name=""):
                     f"failed to start it."
         }
 
-    shortcut_correspondente = None
+    matching_shortcut = None
 
     for path_desktop in _list_desktop_entries():
 
@@ -188,19 +181,19 @@ def tool_open_application(name=""):
         name_app_normalized = normalize_text(name_app)
 
         if name_app_normalized == name_normalized:
-            shortcut_correspondente = path_desktop
+            matching_shortcut = path_desktop
             break
 
         if (
-            not shortcut_correspondente
+            not matching_shortcut
             and name_normalized in name_app_normalized
         ):
-            shortcut_correspondente = path_desktop
+            matching_shortcut = path_desktop
 
-    if shortcut_correspondente:
+    if matching_shortcut:
 
         command = _resolve_command_desktop(
-            _read_field_desktop(shortcut_correspondente,"Exec")
+            _read_field_desktop(matching_shortcut,"Exec")
         )
 
         if command and open_command(command):

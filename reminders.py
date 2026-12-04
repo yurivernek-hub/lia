@@ -1,20 +1,14 @@
-"""
-Lembretes, alarmes e avisos de reunião da Lia.
+"""LIA reminders, alarms and meeting notices.
 
-Três types, todos na mesma fila de voz (voice_control.py):
-  - Lembrete pontual: "remind me in 30 minutes to stretch", ou "às 15:00".
-  - Pré-aviso: "warn me 15 minutes before"; o aviso sai antes do horário.
-  - Agenda: a cada 30 min lê os compromissos de hoje e cria pré-avisos
-    automáticos (15 min antes). Os títulos passam pela mesma trava do
-    rotina_matinal: só vale o título que aparece no texto do calendário.
+Three types share the voice queue in voice_control.py. One-time reminders include "remind
+me in 30 minutes to stretch" or "at 15:00". Advance notices such as "warn me 15 minutes
+before" fire before the scheduled time. Every 30 minutes the schedule checks today's
+events and creates notices 15 minutes before each one. As in the morning routine, titles
+must appear in the calendar text.
 
-Persistência: ~/.local/state/jarvisb/reminders.json. Um lembrete que
-passou do horário enquanto a Lia estava desligada é anunciado ao iniciar
-(com a frase de atraso), em vez de sumir.
-
-Só usa biblioteca padrão no topo. Dependências pesadas (ferramentas,
-llm) são importadas dentro das funções, então o módulo carrega em
-qualquer teste.
+Persist reminders in ~/.local/state/jarvisb/reminders.json. Announce overdue reminders on
+startup with a late notice. Only standard library dependencies load at module scope. Heavy
+dependencies such as tools and llm load within functions so tests can import this module.
 """
 
 import datetime as _dt
@@ -27,22 +21,22 @@ import time
 import personality
 
 FILE = os.path.expanduser("~/.local/state/jarvisb/reminders.json")
-INTERVALO_SCHEDULE = 30 * 60          # seconds between calendar reads
+SCHEDULE_INTERVAL = 30 * 60          # seconds between calendar reads
 ADVANCE_NOTICE_SCHEDULE = 15            # minutes
 MAX_ITEMS_SCHEDULE = 15
 MAX_REMINDERS = 100
 
-_trava = threading.RLock()
+_lock = threading.RLock()
 _reminders = []
 _announce = None
 _search_schedule = None
 _next_id = 1
 _last_schedule = 0.0
-_iniciado = False
+_started = False
 
 
 def _now():
-    """Hora local (separado para os testes)."""
+    """Local time, separated for testing."""
     return _dt.datetime.now()
 
 
@@ -55,7 +49,7 @@ def _from_text(s):
 
 
 # ----------------------------------------------------------------------
-# persistência
+# Persistence
 # ----------------------------------------------------------------------
 
 def _load():
@@ -77,12 +71,12 @@ def _save():
 
         os.makedirs(os.path.dirname(FILE),exist_ok=True)
 
-        temporario = FILE + ".tmp"
+        temporary = FILE + ".tmp"
 
-        with open(temporario,"w",encoding="utf-8") as f:
+        with open(temporary,"w",encoding="utf-8") as f:
             json.dump(_reminders[-MAX_REMINDERS:],f,ensure_ascii=False,indent=1)
 
-        os.replace(temporario,FILE)
+        os.replace(temporary,FILE)
 
     except OSError as e:
         print(f"[!] Não consegui salvar os lembretes: {e}")
@@ -93,21 +87,20 @@ def _save():
 # ----------------------------------------------------------------------
 
 def start(announce,search_schedule=None):
+    """Called at startup by jarvisb.py. Use the controller to announce messages. The schedule
+    callback takes no arguments and returns today's events as a list of time (HH:MM or
+    empty) and title pairs. None indicates a read failure and leaves the schedule
+    unchanged.
     """
-    Chamado no boot (jarvisb.py). anunciar: controle.anunciar.
-    buscar_agenda: função sem argumentos que devolve os compromissos de
-    hoje como [{"time": "HH:MM" ou "", "title": "..."}], ou None se
-    não conseguiu ler (nesse caso nada é alterado).
-    """
 
-    global _announce, _search_schedule, _iniciado
+    global _announce, _search_schedule, _started
 
-    with _trava:
+    with _lock:
 
-        if _iniciado:
+        if _started:
             return
 
-        _iniciado = True
+        _started = True
         _announce = announce
         _search_schedule = search_schedule
 
@@ -121,7 +114,7 @@ def create(message,when,advance_notice=0,origin="usuario",key=None):
 
     global _next_id
 
-    with _trava:
+    with _lock:
 
         item = {
             "id": _next_id,
@@ -143,18 +136,18 @@ def create(message,when,advance_notice=0,origin="usuario",key=None):
 
 def pending():
 
-    with _trava:
+    with _lock:
         return [dict(d) for d in _reminders if not d["feito"]]
 
 
 def cancel(id_):
 
-    with _trava:
+    with _lock:
 
-        antes = len(_reminders)
+        before = len(_reminders)
         _reminders[:] = [d for d in _reminders if d["id"] != id_]
 
-        if len(_reminders) != antes:
+        if len(_reminders) != before:
             _save()
             return True
 
@@ -162,7 +155,7 @@ def cancel(id_):
 
 
 def _notify_late():
-    """Lembretes que venciam enquanto a Lia estava desligada."""
+    """Reminders that became due while LIA was off."""
 
     now = _now()
 
@@ -214,7 +207,7 @@ def _send(text,title):
             text=text,
             origin="lembrete",
             type="notice",
-            prioridade=1,
+            priority=1,
             title=title,
         )
     except Exception as e:
@@ -222,11 +215,11 @@ def _send(text,title):
 
 
 def verify(now=None):
-    """Um ciclo: dispara o que venceu e os pré-avisos. Usado pelo laço e pelos testes."""
+    """Process due reminders and advance notices for one cycle of the loop or a test."""
 
     now = now or _now()
 
-    with _trava:
+    with _lock:
 
         for d in list(_reminders):
 
@@ -248,28 +241,27 @@ def verify(now=None):
 
 
 def synchronize_schedule(items,now=None):
-    """
-    Cria pré-avisos para os compromissos de hoje, e remove os de hoje que
-    saíram da agenda. Itens sem hora (dia inteiro) não geram aviso.
+    """Create notices for today's appointments and remove notices for events no longer
+    scheduled today. Skip all-day items without a time.
     """
 
     now = now or _now()
     today = now.date()
 
-    with _trava:
+    with _lock:
 
-        keys_novas = set()
+        new_keys = set()
 
         for item in items or []:
 
-            hora = (item.get("time") or "").strip()
+            clock_time = (item.get("time") or "").strip()
             title = " ".join((item.get("title") or "").split())
 
-            if not hora or not title:
+            if not clock_time or not title:
                 continue
 
             try:
-                h,m = [int(x) for x in hora.split(":")]
+                h,m = [int(x) for x in clock_time.split(":")]
                 when = _dt.datetime.combine(today,_dt.time(h,m))
             except ValueError:
                 continue
@@ -277,32 +269,32 @@ def synchronize_schedule(items,now=None):
             if when <= now:
                 continue
 
-            key = f"{today.isoformat()}|{hora}|{title.lower()}"
-            keys_novas.add(key)
+            key = f"{today.isoformat()}|{clock_time}|{title.lower()}"
+            new_keys.add(key)
 
-            ja_exists = any(d.get("chave") == key for d in _reminders)
+            already_exists = any(d.get("chave") == key for d in _reminders)
 
-            if not ja_exists:
+            if not already_exists:
                 create(
-                    f"{title} at {hora}",
+                    f"{title} at {clock_time}",
                     when,
                     advance_notice=ADVANCE_NOTICE_SCHEDULE,
                     origin="schedule",
                     key=key,
                 )
 
-        antes = len(_reminders)
+        before = len(_reminders)
         _reminders[:] = [
             d for d in _reminders
             if not (
                 d.get("origem") == "schedule"
                 and not d["feito"]
                 and d.get("chave","").startswith(today.isoformat())
-                and d.get("chave") not in keys_novas
+                and d.get("chave") not in new_keys
             )
         ]
 
-        if len(_reminders) != antes:
+        if len(_reminders) != before:
             _save()
 
 
@@ -318,7 +310,7 @@ def _loop():
 
             if (
                 _search_schedule is not None
-                and time.time() - _last_schedule >= INTERVALO_SCHEDULE
+                and time.time() - _last_schedule >= SCHEDULE_INTERVAL
             ):
 
                 _last_schedule = time.time()
@@ -343,10 +335,10 @@ def _norm(text):
 
 
 def validate_items_schedule(items,text_raw):
-    """Só passa item cujo título aparece no texto do calendário."""
+    """Only accept items whose title appears in the calendar text."""
 
     base = _norm(text_raw)
-    vistos = set()
+    seen = set()
     output = []
 
     for item in items or []:
@@ -359,18 +351,18 @@ def validate_items_schedule(items,text_raw):
         if not title or _norm(title) not in base:
             continue
 
-        hora = str(item.get("time","")).strip()
+        clock_time = str(item.get("time","")).strip()
 
-        if not re.fullmatch(r"\d{1,2}:\d{2}",hora):
-            hora = ""
+        if not re.fullmatch(r"\d{1,2}:\d{2}",clock_time):
+            clock_time = ""
 
-        key = (hora,_norm(title))
+        key = (clock_time,_norm(title))
 
-        if key in vistos:
+        if key in seen:
             continue
 
-        vistos.add(key)
-        output.append({"time": hora,"title": title})
+        seen.add(key)
+        output.append({"time": clock_time,"title": title})
 
     output.sort(key=lambda i: i["time"].zfill(5))
 
@@ -378,9 +370,8 @@ def validate_items_schedule(items,text_raw):
 
 
 def search_schedule_today():
-    """
-    Lê o calendário de hoje e extrai os compromissos com o modelo. Devolve
-    None se não conseguiu ler (nada é alterado).
+    """Read today's calendar and use the model to extract appointments. Return None on read
+    failure without changing anything.
     """
 
     try:
@@ -403,7 +394,7 @@ def search_schedule_today():
         if not text.strip():
             return []
 
-        pacote = llm.GROQ_CLIENT.chat.completions.create(
+        packet = llm.GROQ_CLIENT.chat.completions.create(
             model=llm.GROQ_MODEL,
             messages=[
                 {
@@ -421,7 +412,7 @@ def search_schedule_today():
             max_tokens=600,
         )
 
-        raw_model = pacote.choices[0].message.content or ""
+        raw_model = packet.choices[0].message.content or ""
 
         ini,end = raw_model.find("["),raw_model.rfind("]")
 

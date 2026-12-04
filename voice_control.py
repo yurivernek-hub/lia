@@ -1,27 +1,17 @@
-"""
-Controle central da voz da Lia.
+"""Central control of LIA's voice.
 
-Por que existe: com tarefas em segundo plano, várias partes do programa
-passam a ter algo a dizer (resultado de uma tarefa, pedido de confirmação,
-no futuro um alarme ou um aviso de reunião). Se cada uma chamasse
-voz.falar() por conta própria, as falas se sobreporiam e a Lia poderia
-falar por cima do usuário. Aqui existe UM dono da voz:
+Background tasks can produce results or confirmation requests, and alarms or meeting
+notices may also need to speak. Independent playback would overlap other messages or
+interrupt the user.
 
-  - Só a thread principal (a do loop da Lia) fala de verdade. Quem chamar
-    falar() de outra thread NÃO fala: a frase vai pra fila de pendentes.
-    Isso é estrutural: não depende de ninguém lembrar de pedir licença.
-  - Quem tem algo a dizer chama anunciar(): a mensagem entra na fila
-    (por prioridade) e espera o momento certo.
-  - O loop da Lia entrega a fila só em momentos seguros (entregar()):
-      * em espera pela wake word, depois de um período de silêncio;
-      * no fim de um turno (depois que ela respondeu), antes de reabrir o
-        microfone, e só se o usuário não estiver falando já.
-    Nunca no meio da fala do usuário, nunca no meio de uma resposta dela,
-    nunca durante uma confirmação em andamento.
+Only the main loop thread speaks. Calls to speak() from another thread enqueue the phrase.
+Producers call announce() to queue messages by priority. The loop calls deliver() while
+waiting for the wake word after a quiet interval, or at the end of a turn before reopening
+the microphone if the user is silent. It never delivers during user speech, an assistant
+response, or an active confirmation.
 
-O ControleDeVoz também faz de PROXY da voz (falar, aguardar_fim, parar e
-qualquer atributo, como suporta_sincronia): o resto do código continua
-chamando voz.falar() como sempre, sem saber que existe um controle.
+VoiceController proxies speak(), wait_end(), stop(), and attributes such as
+supports_synchronization so existing callers can use the voice directly.
 """
 
 import heapq
@@ -34,18 +24,18 @@ from dataclasses import dataclass, field
 
 import config
 import microphone
-from events import emit as _emit_barramento
+from events import emit as _emit_event_bus
 
-PRIORIDADE_CONFIRMATION = 0   # blocks a task waiting for a response
-PRIORIDADE_RESULT = 1     # task finished
-PRIORIDADE_WARNING = 2         # everything else (alarms, future reminders...)
+CONFIRMATION_PRIORITY = 0   # blocks a task waiting for a response
+RESULT_PRIORITY = 1     # task finished
+WARNING_PRIORITY = 2         # everything else (alarms, future reminders...)
 
 # Tunable values from config.py; these are used if a setting is absent.
 SILENCE_MINIMUM = getattr(config,"NOTIF_SILENCIO_SEGUNDOS",1.0)
-FATOR_VOICE = getattr(config,"NOTIF_FATOR_VOZ",2.5)
+VOICE_FACTOR = getattr(config,"NOTIF_FATOR_VOZ",2.5)
 THRESHOLD_MINIMUM = getattr(config,"NOTIF_LIMIAR_MINIMO",800.0)
-WINDOW_ESCUTA = 0.5          # fresh listening window before speaking at turn end
-WINDOW_ENTRE_MESSAGES = 0.3
+LISTENING_WINDOW = 0.5          # fresh listening window before speaking at turn end
+WINDOW_BETWEEN_MESSAGES = 0.3
 
 
 @dataclass
@@ -53,27 +43,27 @@ class Message:
     text: str = ""
     origin: str = "sistema"
     type: str = "notice"                  # warning | result | confirmation
-    prioridade: int = PRIORIDADE_WARNING
+    priority: int = WARNING_PRIORITY
     task_id: int = None
     title: str = None                   # title of the card in the interface
-    criada: float = field(default_factory=time.time)
-    ao_deliver: object = None           # callback(msg) after it is spoken
+    created: float = field(default_factory=time.time)
+    on_deliver: object = None           # callback(msg) after it is spoken
     execute: object = None              # callback(mic_stream): interativa
     valid: object = None                # callback() -> False = descartar
 
 
 def _rms(data):
-    """Volume (RMS) de um bloco de áudio PCM 16 bits (bytes ou array)."""
+    """RMS volume of a 16-bit PCM audio block (bytes or array)."""
 
     if isinstance(data,(bytes,bytearray,memoryview)):
 
-        amostras = array("h")
-        amostras.frombytes(bytes(data)[: len(data) // 2 * 2])
+        samples = array("h")
+        samples.frombytes(bytes(data)[: len(data) // 2 * 2])
 
-        if not amostras:
+        if not samples:
             return 0.0
 
-        return math.sqrt(sum(x * x for x in amostras) / len(amostras))
+        return math.sqrt(sum(x * x for x in samples) / len(samples))
 
     import numpy as np
 
@@ -85,7 +75,7 @@ class VoiceController:
     def __init__(self,voice,emit=None):
 
         self._voice = voice
-        self._emit = emit if emit is not None else _emit_barramento
+        self._emit = emit if emit is not None else _emit_event_bus
 
         # Only this thread speaks aloud (created at startup by the main thread).
         self._owner_thread = threading.current_thread()
@@ -93,7 +83,7 @@ class VoiceController:
         self._queue = []
         self._seq = itertools.count()
         self._lock = threading.Lock()
-        self._entregando = False
+        self._delivering = False
 
         self._last_sound = 0.0
         self.state = "ocioso"   # informational: idle | turn | conversation
@@ -145,25 +135,25 @@ class VoiceController:
         text="",
         origin="sistema",
         type="notice",
-        prioridade=None,
+        priority=None,
         task_id=None,
-        ao_deliver=None,
+        on_deliver=None,
         execute=None,
         valid=None,
         title=None,
     ):
-        """Pode ser chamado de QUALQUER thread. Nunca fala na hora."""
+        """Safe to call from any thread. Always queue the message."""
 
-        if prioridade is None:
-            prioridade = PRIORIDADE_WARNING
+        if priority is None:
+            priority = WARNING_PRIORITY
 
         message = Message(
             text=text,
             origin=origin,
             type=type,
-            prioridade=prioridade,
+            priority=priority,
             task_id=task_id,
-            ao_deliver=ao_deliver,
+            on_deliver=on_deliver,
             execute=execute,
             valid=valid,
             title=title,
@@ -172,7 +162,7 @@ class VoiceController:
         with self._lock:
             heapq.heappush(
                 self._queue,
-                (message.prioridade,next(self._seq),message)
+                (message.priority,next(self._seq),message)
             )
 
         return message
@@ -183,12 +173,12 @@ class VoiceController:
             return len(self._queue)
 
     def _remove(self,may_interact):
-        """Próxima mensagem; interativas só saem se houver microphone."""
+        """Return the next message. Interactive messages require a microphone."""
 
         with self._lock:
 
-            adiadas = []
-            escolhida = None
+            deferred = []
+            selected = None
 
             while self._queue:
 
@@ -196,16 +186,16 @@ class VoiceController:
                 message = item[2]
 
                 if message.execute and not may_interact:
-                    adiadas.append(item)
+                    deferred.append(item)
                     continue
 
-                escolhida = message
+                selected = message
                 break
 
-            for item in adiadas:
+            for item in deferred:
                 heapq.heappush(self._queue,item)
 
-        return escolhida
+        return selected
 
     # ------------------------------------------------------------------
     # sensor for "is the user speaking?"
@@ -215,12 +205,11 @@ class VoiceController:
 
         noise = getattr(microphone,"NIVEL_RUIDO_AMBIENTE",0) or 0
 
-        return max(THRESHOLD_MINIMUM,noise * FATOR_VOICE)
+        return max(THRESHOLD_MINIMUM,noise * VOICE_FACTOR)
 
     def sense(self,data):
-        """
-        O loop chama a cada bloco de microfone em espera: se tem som
-        acima do ruído, alguém está falando (talvez com a Lia).
+        """The idle loop checks each microphone block. Sound above ambient noise may be
+        someone speaking to LIA.
         """
 
         try:
@@ -235,7 +224,7 @@ class VoiceController:
         return time.monotonic() - self._last_sound
 
     def _free(self,mic_stream,window):
-        """Escuta de verdade por `janela` s: False se alguém estiver falando."""
+        """Listen for the specified window in seconds. Return False if someone is speaking."""
 
         try:
 
@@ -274,11 +263,11 @@ class VoiceController:
     # ------------------------------------------------------------------
 
     def should_deliver(self):
-        """Em espera pela wake word: há pendentes e já faz silêncio?"""
+        """While waiting for the wake word, are messages pending and has it been quiet long enough?"""
 
         return (
             self.pending() > 0
-            and not self._entregando
+            and not self._delivering
             and self.is_silent() >= SILENCE_MINIMUM
         )
 
@@ -289,30 +278,28 @@ class VoiceController:
         context="ocioso",
         state_final=None,
     ):
-        """
-        Fala as mensagens pendentes, uma de cada vez. Devolve quantas
-        entregou. Nunca levanta exceção.
+        """Speak pending messages individually and return the number delivered. Never raise
+        an exception.
 
-        context "ocioso": o loop já vinha escutando (deve_entregar()).
-        context "fim_de_turno": a Lia acabou de falar e o microfone
-        estava fechado, então escuta de verdade antes: se o usuário já
-        estiver falando, não entrega (o loop vai ouvi-lo).
+        In the idle context the loop has already listened via should_deliver(). At the end
+        of a turn the microphone was closed during playback, so listen first. If the user
+        is already speaking, let the main loop handle their speech.
         """
 
-        if not self._is_owner_thread() or self._entregando:
+        if not self._is_owner_thread() or self._delivering:
             return 0
 
         if self.pending() == 0:
             return 0
 
-        entregues = 0
-        self._entregando = True
+        delivered = 0
+        self._delivering = True
 
         try:
 
             if context != "ocioso" and mic_stream is not None:
 
-                if not self._free(mic_stream,WINDOW_ESCUTA):
+                if not self._free(mic_stream,LISTENING_WINDOW):
                     return 0
 
             while True:
@@ -330,17 +317,17 @@ class VoiceController:
                 except Exception as e:
                     print(f"[!] Erro ao entregar mensagem: {e}")
 
-                entregues += 1
+                delivered += 1
 
-                if message.ao_deliver:
-                    self._call(message.ao_deliver,None,message)
+                if message.on_deliver:
+                    self._call(message.on_deliver,None,message)
 
                 # The user may have started speaking while Lia was talking:
                 # the others wait for the next opportunity.
                 if (
                     self.pending() > 0
                     and mic_stream is not None
-                    and not self._free(mic_stream,WINDOW_ENTRE_MESSAGES)
+                    and not self._free(mic_stream,WINDOW_BETWEEN_MESSAGES)
                 ):
                     break
 
@@ -350,9 +337,9 @@ class VoiceController:
 
         finally:
 
-            self._entregando = False
+            self._delivering = False
 
-            if entregues:
+            if delivered:
 
                 # The microphone picked up Lia’s own voice: discard it and require
                 # silence before the next delivery.
@@ -377,7 +364,7 @@ class VoiceController:
                 if state_final:
                     self._emit("state",state=state_final)
 
-        return entregues
+        return delivered
 
     def _speak_message(self,message,mic_stream):
 

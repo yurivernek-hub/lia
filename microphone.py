@@ -11,17 +11,16 @@ from events import emit
 # End of speech: silence is measured relative to the volume of
 # YOUR voice (not just ambient noise), and a single click does not
 # delay the end; sustained speech is required to reset the silence counter.
-FRACAO_SPEECH_SILENCE = 0.22
-BLOCKS_VOICE_FOR_RESETAR = 1.2
+SPEECH_SILENCE_FRACTION = 0.22
+VOICE_BLOCKS_TO_RESET = 1.2
 
 # Calibrated at runtime (jarvisb.py assigns this attribute).
 LEVEL_NOISE_ENVIRONMENT = 0.0
 
 
 def energy_block(pcm):
-    """
-    Energia média do bloco SEM o offset DC (nível constante
-    deslocado do zero, comum em alguns microfones).
+    """Mean block energy after removing the DC offset, a constant shift from zero found in
+    some microphones.
     """
 
     return float(np.abs(pcm - pcm.mean()).mean())
@@ -34,8 +33,8 @@ def measure_noise_environment(stream,seconds=1.0,warmup=0.5):
     for _ in range(int((RATE / CHUNK) * warmup)):
         stream.read(CHUNK,exception_on_overflow=False)
 
-    energias = []
-    picos = []
+    energies = []
+    peaks = []
     dcs = []
     count = int((RATE / CHUNK) * seconds)
 
@@ -51,25 +50,23 @@ def measure_noise_environment(stream,seconds=1.0,warmup=0.5):
             dtype=np.int16
         ).astype(np.float32)
 
-        energias.append(energy_block(pcm))
-        picos.append(float(np.abs(pcm).max()))
+        energies.append(energy_block(pcm))
+        peaks.append(float(np.abs(pcm).max()))
         dcs.append(float(pcm.mean()))
 
     if warmup > 0:
 
         print(
-            f"[🎙 Diagnóstico mic: pico {max(picos):.0f}/32767 | "
+            f"[🎙 Diagnóstico mic: pico {max(peaks):.0f}/32767 | "
             f"offset DC médio {np.mean(dcs):.0f}]"
         )
 
-    return float(np.median(energias))
+    return float(np.median(energies))
 
 
 def discard_buffer(stream,extra=0.2):
-    """
-    Joga fora o áudio acumulado no buffer do microfone enquanto o
-    Jarvis falava (a própria voz dele), mais "extra" segundos de
-    reverberação, antes de começar a ouvir de verdade.
+    """Discard microphone audio buffered during Jarvis playback and an extra interval for
+    reverberation before listening.
     """
 
     try:
@@ -89,7 +86,7 @@ def discard_buffer(stream,extra=0.2):
 
 
 def level_normalized(energy):
-    """Energia do bloco acima do ruído ambiente, de 0 a 1."""
+    """Block energy above ambient noise, from 0 to 1."""
 
     return max(0.0,min(1.0,(energy - LEVEL_NOISE_ENVIRONMENT) / 3000.0))
 
@@ -98,7 +95,7 @@ def record_command_pyaudio(
     stream,
     timeout_start=5.0,
     silence_max=1.8,
-    interromper=None,
+    interrupt=None,
     discard_start=0.2
 ):
 
@@ -130,7 +127,7 @@ def record_command_pyaudio(
 
     # Energy from real speech blocks (above the start threshold):
     # this capture’s reference level for your voice.
-    energias_speech = []
+    energies_speech = []
     blocks_voice = 0
 
     start = time.perf_counter()
@@ -151,7 +148,7 @@ def record_command_pyaudio(
         ).astype(np.float32)
 
         # Allow capture to be cancelled externally (for example, by the interface button).
-        if interromper and interromper():
+        if interrupt and interrupt():
             return None
 
         energy = energy_block(pcm)
@@ -174,8 +171,8 @@ def record_command_pyaudio(
 
                 speaking = True
                 start_silence = None
-                energias_speech.append(energy)
-                blocks_voice = BLOCKS_VOICE_FOR_RESETAR
+                energies_speech.append(energy)
+                blocks_voice = VOICE_BLOCKS_TO_RESET
 
                 frames.extend(pre_buffer)
                 pre_buffer.clear()
@@ -190,16 +187,16 @@ def record_command_pyaudio(
             frames.append(data)
 
             if energy >= threshold_start:
-                energias_speech.append(energy)
+                energies_speech.append(energy)
 
             # Reference = typical speech volume (80th percentile); below
             # a fraction of that level counts as silence, even in a noisy environment.
-            ordenadas = sorted(energias_speech)
-            reference = ordenadas[int(len(ordenadas) * 0.8)]
+            sorted_values = sorted(energies_speech)
+            reference = sorted_values[int(len(sorted_values) * 0.8)]
 
             threshold_end = max(
                 threshold_silence,
-                reference * FRACAO_SPEECH_SILENCE
+                reference * SPEECH_SILENCE_FRACTION
             )
 
             if energy >= threshold_end:
@@ -207,7 +204,7 @@ def record_command_pyaudio(
             else:
                 blocks_voice = 0
 
-            if blocks_voice >= BLOCKS_VOICE_FOR_RESETAR:
+            if blocks_voice >= VOICE_BLOCKS_TO_RESET:
 
                 # Sustained voice: still speaking.
                 start_silence = None

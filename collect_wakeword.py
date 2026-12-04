@@ -13,10 +13,10 @@ RATE = 16000
 CHUNK = 1024
 CHANNELS = 1
 FORMAT = pyaudio.paInt16
-DURACAO = 2.5
-AMOSTRAS_TREINO = 30
-AMOSTRAS_VALIDACAO = 10
-MAX_TENTATIVAS_POR_SAMPLE = 3
+DURATION = 2.5
+TRAINING_SAMPLES = 30
+VALIDATION_SAMPLES = 10
+MAX_ATTEMPTS_PER_SAMPLE = 3
 FOLDER_DATA = Path.home() / ".cache/jarvisb-wakeword/output/hey_lia"
 
 
@@ -31,30 +31,30 @@ def record_sample(stream, destination):
     try:
         blocks = [
             stream.read(CHUNK,exception_on_overflow=False)
-            for _ in range(round(RATE * DURACAO / CHUNK))
+            for _ in range(round(RATE * DURATION / CHUNK))
         ]
     finally:
         stream.stop_stream()
 
     audio = np.frombuffer(b"".join(blocks),dtype=np.int16)
     audio_int32 = audio.astype(np.int32)
-    pico = int(np.max(np.abs(audio_int32)))
-    amostras_clipadas = int(np.count_nonzero(
+    peak = int(np.max(np.abs(audio_int32)))
+    samples_clipped = int(np.count_nonzero(
         (audio == np.iinfo(np.int16).max)
         | (audio == np.iinfo(np.int16).min)
     ))
 
     print(
-        f"Nível gravado: pico {pico}/32767; "
-        f"amostras saturadas: {amostras_clipadas}",
+        f"Nível gravado: pico {peak}/32767; "
+        f"amostras saturadas: {samples_clipped}",
         flush=True
     )
 
-    if pico < 500:
+    if peak < 500:
         print("Áudio muito baixo; confira se o microfone correto está ativo.")
         return False
 
-    if amostras_clipadas >= 8:
+    if samples_clipped >= 8:
         print(
             "Áudio clipado. Reduza o ganho de entrada do microfone "
             "no pavucontrol/alsamixer e tente novamente."
@@ -67,7 +67,7 @@ def record_sample(stream, destination):
         file.setframerate(RATE)
         file.writeframes(audio.tobytes())
 
-    print(f"Salvo: {destination.name} (pico {pico}/32767)")
+    print(f"Salvo: {destination.name} (pico {peak}/32767)")
     return True
 
 
@@ -75,23 +75,23 @@ def record_group(audio_stream,name_folder,count,prefix):
     destination = FOLDER_DATA / name_folder
     destination.mkdir(parents=True,exist_ok=True)
 
-    for indice in range(1,count + 1):
-        name = f"user_{prefix}_{indice:03d}.wav"
+    for index in range(1,count + 1):
+        name = f"user_{prefix}_{index:03d}.wav"
         path = destination / name
 
-        for _ in range(MAX_TENTATIVAS_POR_SAMPLE):
+        for _ in range(MAX_ATTEMPTS_PER_SAMPLE):
             if record_sample(audio_stream,path):
                 break
         else:
             raise RuntimeError(
                 f"Não consegui gravar {name} após "
-                f"{MAX_TENTATIVAS_POR_SAMPLE} tentativas; "
+                f"{MAX_ATTEMPTS_PER_SAMPLE} tentativas; "
                 "a coleta foi encerrada."
             )
 
 
 def main():
-    identificador = datetime.now().strftime("%Y%m%d_%H%M%S")
+    identifier = datetime.now().strftime("%Y%m%d_%H%M%S")
     audio = pyaudio.PyAudio()
     stream = None
 
@@ -111,20 +111,20 @@ def main():
             "Cada gravação deve conter apenas 'Hey, Lia'."
         )
 
-        print(f"\nTreino: {AMOSTRAS_TREINO} gravações")
+        print(f"\nTreino: {TRAINING_SAMPLES} gravações")
         record_group(
             stream,
             "positive_train",
-            AMOSTRAS_TREINO,
-            f"{identificador}_train"
+            TRAINING_SAMPLES,
+            f"{identifier}_train"
         )
 
-        print(f"\nValidação: {AMOSTRAS_VALIDACAO} gravações diferentes")
+        print(f"\nValidação: {VALIDATION_SAMPLES} gravações diferentes")
         record_group(
             stream,
             "positive_test",
-            AMOSTRAS_VALIDACAO,
-            f"{identificador}_test"
+            VALIDATION_SAMPLES,
+            f"{identifier}_test"
         )
 
     except KeyboardInterrupt:

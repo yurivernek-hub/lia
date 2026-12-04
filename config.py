@@ -154,7 +154,7 @@ NEWS_REGION = USER_SETTINGS["news_region"]
 SEARCH_MODEL = "groq/compound-mini"
 # If the account cannot access compound (404), use the
 # search built into this model (the same one used for chat).
-SEARCH_MODEL_ALTERNATIVO = "openai/gpt-oss-120b"
+ALTERNATE_SEARCH_MODEL = "openai/gpt-oss-120b"
 SEARCH_MAX_RESULTS = 5
 # None = no time limit; otherwise, this is a number of seconds.
 SEARCH_TIMEOUT = None

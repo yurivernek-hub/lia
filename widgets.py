@@ -1,15 +1,13 @@
-"""
-Widgets do Jarvis: ferramentas que buscam dados (clima, notícias) e os
-MOSTRAM na tela como cartões, além de devolver um resumo pro modelo falar.
+"""Jarvis widgets fetch weather and news, display cards and return a summary for the model to
+speak.
 
-O cartão viaja pelo barramento de eventos:
-    {"event": "widget", "widget": "weather"|"news"|"schedule", "title": ..., "data": {...}}
-e quem desenha é a interface (background/EnvironmentScene.qml). O cartão "schedule" é
-emitido pela morning_routine.py (não é uma ferramenta).
+Cards travel on the event bus as {"event": "widget", "widget":
+"weather"|"news"|"schedule", "title": ..., "data": {...}}. The interface renders them in
+background/EnvironmentScene.qml. The schedule card comes from morning_routine.py rather
+than a tool.
 
-Fontes (sem chave de API):
-  - clima: Open-Meteo (geocodificação + previsão)
-  - notícias: RSS do Google Notícias
+Sources without API keys: Open-Meteo for geocoding and forecasts, and Google News RSS for
+headlines.
 """
 
 import datetime
@@ -27,7 +25,7 @@ TIMEOUT = 20
 DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
 
 # WMO weather codes mapped to descriptions and icons.
-CODIGOS_WEATHER = {
+WEATHER_CODES = {
     0: ("Clear sky","☀"),
     1: ("Mostly clear","☀"),
     2: ("Partly cloudy","⛅"),
@@ -59,7 +57,7 @@ CODIGOS_WEATHER = {
 }
 
 # region -> (hl, gl, ceid) for Google News
-REGIOES_NEWS = {
+NEWS_REGIONS = {
     "pt-BR": ("pt-BR","BR","BR:pt-419"),
     "en-US": ("en-US","US","US:en"),
 }
@@ -91,10 +89,8 @@ def _number(value,decimals=1):
 
 
 def search_weather(city=""):
-    """
-    Só BUSCA os dados (não emite nada na tela). Devolve
-    {"success": True, "city", "data" (pro cartão), "summary" (pro modelo)}
-    ou {"success": False, "error"}.
+    """Fetch data without displaying a card. Return {"success": True, "city", "data" (for the
+    card), "summary" (for the model)} or {"success": False, "error"}.
     """
 
 
@@ -115,21 +111,21 @@ def search_weather(city=""):
             })
         )
 
-        achados = geo.get("results") or []
+        matches_found = geo.get("results") or []
 
-        if not achados:
+        if not matches_found:
             return {
                 "success": False,
                 "error": f"I couldn't find a city called {city}."
             }
 
-        lugar = achados[0]
+        place = matches_found[0]
 
         forecast = _json(
             "https://api.open-meteo.com/v1/forecast?"
             + urllib.parse.urlencode({
-                "latitude": lugar["latitude"],
-                "longitude": lugar["longitude"],
+                "latitude": place["latitude"],
+                "longitude": place["longitude"],
                 "current": (
                     "temperature_2m,relative_humidity_2m,"
                     "apparent_temperature,weather_code,wind_speed_10m"
@@ -144,22 +140,22 @@ def search_weather(city=""):
         )
 
         current = forecast["current"]
-        diario = forecast["daily"]
+        daily = forecast["daily"]
 
     except (urllib.error.URLError,KeyError,ValueError,OSError) as e:
 
         return {"success": False,"error": f"I couldn't get the weather: {e}"}
 
-    name = lugar.get("name") or city
+    name = place.get("name") or city
 
-    description,icone = CODIGOS_WEATHER.get(
+    description,icon = WEATHER_CODES.get(
         current.get("weather_code"),
         ("Unknown","☁")
     )
 
     days = []
 
-    for i,data in enumerate(diario.get("time",[])):
+    for i,data in enumerate(daily.get("time",[])):
 
         if i >= 3:
             break
@@ -173,17 +169,17 @@ def search_weather(city=""):
         except ValueError:
             name_day = data
 
-        text_day,icone_day = CODIGOS_WEATHER.get(
-            diario["weather_code"][i],("Unknown","☁")
+        text_day,day_icon = WEATHER_CODES.get(
+            daily["weather_code"][i],("Unknown","☁")
         )
 
         days.append({
             "day": name_day,
-            "min": _number(diario["temperature_2m_min"][i]),
-            "max": _number(diario["temperature_2m_max"][i]),
-            "rain": _number(diario["precipitation_probability_max"][i],0),
+            "min": _number(daily["temperature_2m_min"][i]),
+            "max": _number(daily["temperature_2m_max"][i]),
+            "rain": _number(daily["precipitation_probability_max"][i],0),
             "description": text_day,
-            "icon": icone_day,
+            "icon": day_icon,
         })
 
     data = {
@@ -192,7 +188,7 @@ def search_weather(city=""):
         "humidity": _number(current.get("relative_humidity_2m"),0),
         "wind": _number(current.get("wind_speed_10m")),
         "description": description,
-        "icon": icone,
+        "icon": icon,
         "min": days[0]["min"] if days else None,
         "max": days[0]["max"] if days else None,
         "rain": days[0]["rain"] if days else None,
@@ -241,17 +237,17 @@ def tool_show_weather(city=""):
 def tool_show_news(topic=""):
 
     topic = (topic or "").strip()
-    hl,gl,ceid = REGIOES_NEWS.get(NEWS_REGION,REGIOES_NEWS["en-US"])
+    hl,gl,ceid = NEWS_REGIONS.get(NEWS_REGION,NEWS_REGIONS["en-US"])
 
-    parametros = {"hl": hl,"gl": gl,"ceid": ceid}
+    parameters = {"hl": hl,"gl": gl,"ceid": ceid}
 
     if topic:
         url = (
             "https://news.google.com/rss/search?"
-            + urllib.parse.urlencode({"q": topic,**parametros})
+            + urllib.parse.urlencode({"q": topic,**parameters})
         )
     else:
-        url = "https://news.google.com/rss?" + urllib.parse.urlencode(parametros)
+        url = "https://news.google.com/rss?" + urllib.parse.urlencode(parameters)
 
     try:
         root = ET.fromstring(_download(url))
@@ -266,10 +262,10 @@ def tool_show_news(topic=""):
         source = (item.findtext("source") or "").strip()
 
         # Titles use "Headline - Source"; remove the repeated source suffix.
-        sufixo = f" - {source}"
+        suffix = f" - {source}"
 
-        if source and title.endswith(sufixo):
-            title = title[: -len(sufixo)].strip()
+        if source and title.endswith(suffix):
+            title = title[: -len(suffix)].strip()
 
         if not title:
             continue

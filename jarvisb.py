@@ -248,10 +248,9 @@ print("✓ Wake Word: Hey, Lia")
 print("\n" + "=" * 60)
 
 def listen_command():
-    """
-    Escuta o microphone e transcreve. Devolve o texto, ou None se não
-    houve speech útil (aí o Jarvis volta a dormir). Texto digitado na
-    interface tem prioridade e interrompe a escuta.
+    """Listen to the microphone and transcribe speech. Return None when there is no usable
+    speech so Jarvis can go back to sleep. Typed interface input takes priority and
+    interrupts listening.
     """
 
     if bus.has_text():
@@ -267,7 +266,7 @@ def listen_command():
         mic_stream,
         timeout_start=5.0,
         silence_max=SILENCE_END_COMMAND,
-        interromper=bus.has_text
+        interrupt=bus.has_text
     )
 
     time_capture = (time.perf_counter() - start_capture) * 1000
@@ -299,11 +298,11 @@ def listen_command():
 
     print(f"[⚡ STT: {time_stt:.0f} ms]")
 
-    text_verificacao = re.sub(
+    verification_text = re.sub(
         r"[^a-zA-ZÀ-ÿ0-9]","",command_text
     )
 
-    if not command_text or len(text_verificacao) <= 1:
+    if not command_text or len(verification_text) <= 1:
 
         print("\n[!] Não entendi.")
 
@@ -312,7 +311,7 @@ def listen_command():
     return command_text
 
 
-modo_conversacao = False
+conversation_mode = False
 
 try:
 
@@ -320,9 +319,9 @@ try:
 
     while True:
 
-        command_digitado = None
+        typed_command = None
 
-        if not modo_conversacao:
+        if not conversation_mode:
 
             print("\n🎧 Aguardando 'Hey, Lia'...")
 
@@ -333,7 +332,7 @@ try:
             voice.state = "ocioso"
 
             wake_word_detected = False
-            maior_score = 0.0
+            highest_score = 0.0
 
             while not wake_word_detected:
 
@@ -369,8 +368,8 @@ try:
 
                     score = oww_model.prediction_buffer[mdl][-1]
 
-                    if score > maior_score:
-                        maior_score = score
+                    if score > highest_score:
+                        highest_score = score
 
                     if score >= WAKE_THRESHOLD:
                         wake_word_detected = True
@@ -378,12 +377,12 @@ try:
 
             if bus.has_text() and not wake_word_detected:
 
-                command_digitado = bus.get_text()
-                modo_conversacao = True
+                typed_command = bus.get_text()
+                conversation_mode = True
 
             else:
 
-                print(f"\n✓ Wake word detectada [score: {maior_score:.3f}]")
+                print(f"\n✓ Wake word detectada [score: {highest_score:.3f}]")
 
                 emit("state",state="awakened")
 
@@ -400,20 +399,20 @@ try:
 
                 time.sleep(0.15)
 
-                modo_conversacao = True
+                conversation_mode = True
 
-        if command_digitado is None:
-            command_digitado = bus.get_text() if bus.has_text() else None
+        if typed_command is None:
+            typed_command = bus.get_text() if bus.has_text() else None
 
-        if command_digitado is not None:
-            command_text = command_digitado
+        if typed_command is not None:
+            command_text = typed_command
         else:
             command_text = listen_command()
 
         if command_text is None:
             personal_memory.pending = None
 
-            modo_conversacao = False
+            conversation_mode = False
             continue
 
         print(f"\n> {command_text}\n")
@@ -436,7 +435,7 @@ try:
             voice.speak(response_farewell)
             voice.wait_end()
 
-            modo_conversacao = False
+            conversation_mode = False
 
             print("\n🎧 Voltando a aguardar 'Hey, Lia'...")
 
@@ -460,8 +459,8 @@ try:
         if response is None:
             response = manager.respond_about_tasks(command_text)
 
-        executado = response is not None
-        if executado:
+        executed = response is not None
+        if executed:
 
             print(response)
 
@@ -495,7 +494,7 @@ try:
 
             else:
 
-                if llm.process_llm_e_speak(command_text,voice) == "ferramentas":
+                if llm.process_llm_and_speak(command_text,voice) == "ferramentas":
 
                     # The model wanted to search/use a tool: retry with tools enabled.
                     process_with_tools(command_text,voice,mic_stream)
@@ -518,7 +517,7 @@ try:
 
         print("\n🎙 Pode continuar falando...")
 
-        modo_conversacao = True
+        conversation_mode = True
 
 except KeyboardInterrupt:
 

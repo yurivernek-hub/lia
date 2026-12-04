@@ -1,9 +1,9 @@
-"""
-Demonstração da interface SEM o Jarvis de voz (sem microfone, Whisper ou
-Groq): simula despertar, escuta, widgets de clima e notícias, resposta em
-texto e volta ao IDLE. Terminal 1:  python demo_interface.py
-Terminal 2 (depois): python interface/jarvis_ui.py --environment-always
-                     ou o fundo em C++:  background/build/jarvisb-background
+"""Demonstrate the interface without the voice assistant, microphone, Whisper or Groq.
+Simulate wake-up, listening, weather and news widgets, a text response and the return to
+idle.
+Terminal 1: python demo_interface.py
+Terminal 2, afterwards: python interface/jarvis_ui.py --environment-always
+Alternatively run the C++ background: background/build/jarvisb-background
 """
 
 import math

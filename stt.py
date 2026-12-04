@@ -1,7 +1,5 @@
-"""
-Reconhecimento de voz via Whisper hospedado no Groq (API). Usa o
-mesmo cliente e a mesma chave do LLM, então não precisa de nada novo
-além do pacote groq.
+"""Speech recognition using Whisper hosted by Groq. Reuse the LLM client and API key. Only
+the groq package is required.
 """
 
 import os
@@ -19,9 +17,8 @@ PROMPT_DEFAULT = (
 
 
 def transcribe(path_audio,prompt=None):
-    """
-    Envia o arquivo de áudio ao Whisper do Groq e devolve o texto
-    (string vazia se falhar — o erro é impresso e avisado à interface).
+    """Send the audio file to Groq Whisper and return its transcription. On failure, print
+    and report the error to the interface and return an empty string.
     """
 
     try:
@@ -29,7 +26,7 @@ def transcribe(path_audio,prompt=None):
         with open(path_audio,"rb") as f:
             data = f.read()
 
-        parametros = {
+        parameters = {
             "file": (os.path.basename(path_audio),data),
             "model": GROQ_STT_MODEL,
             "language": LANGUAGE_STT,
@@ -38,10 +35,10 @@ def transcribe(path_audio,prompt=None):
         }
 
         if prompt:
-            parametros["prompt"] = prompt
+            parameters["prompt"] = prompt
 
         response = llm.GROQ_CLIENT.audio.transcriptions.create(
-            **parametros
+            **parameters
         )
 
         return str(response).strip()
