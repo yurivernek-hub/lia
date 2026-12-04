@@ -1,17 +1,12 @@
-"""
-Personalidade da Lia: humor leve e inteligente.
+"""LIA's personality uses light, observant humor.
 
-Duas partes:
-  1. INSTRUCAO_HUMOR: vai no prompt de sistema (llm.py). Define quando e
-     como brincar. O humor vem de observação precisa e de ironia seca, e
-     nunca de piada pronta.
-  2. frase(): textos falados de avisos (tarefa pronta, falha, lembrete,
-     pré-aviso). Cada categoria tem algumas variações, escolhidas sem
-     repetir a última. Assim a Lia não soa como um robô de uma frase só,
-     e também não fica repetitiva.
+HUMOR_INSTRUCTION in the llm.py system prompt defines when and how to joke. Use precise
+observations and dry wit rather than stock jokes. Spoken notifications for task
+completions, failures, reminders and advance notices have several variants per category.
+Avoid repeating the last one.
 
-Regra de ouro: o humor nunca atrapalha a informação. Erro, dado perdido,
-confirmação de sudo, saúde, dinheiro ou um usuário irritado são sérios.
+Humor must never obscure information. Treat errors, lost data, sudo confirmation, health,
+money and an irritated user seriously.
 """
 
 import random
@@ -19,7 +14,7 @@ import threading
 
 from memory import address_suffix
 
-INSTRUCAO_HUMOR = """
+HUMOR_INSTRUCTION = """
 === HUMOR ===
 You have a light, intelligent sense of humor, like the best Jarvis lines:
 dry understatement, precise observation, gentle irony about situations
@@ -40,7 +35,7 @@ dry understatement, precise observation, gentle irony about situations
 """
 
 _last = {}
-_trava = threading.Lock()
+_lock = threading.Lock()
 
 
 # Variations by category. {t} = form of address; {msg} and {min} depend on the case.
@@ -75,29 +70,28 @@ PHRASES = {
     ],
 }
 
-_last_indice = {}
+_last_index = {}
 
 
 def phrase(category, **kwargs):
+    """Choose a category variant without repeating the last one. Fill {t}, {msg} and {min}
+    automatically.
     """
-    Uma variação da categoria, sem repetir a última usada nela.
-    Os campos {t}, {msg} e {min} são preenchidos sozinhos.
-    """
 
-    opcoes = PHRASES[category]
+    options = PHRASES[category]
 
-    with _trava:
+    with _lock:
 
-        if len(opcoes) == 1:
-            indice = 0
+        if len(options) == 1:
+            index = 0
         else:
-            previous = _last_indice.get(category)
-            indices = [i for i in range(len(opcoes)) if i != previous]
-            indice = random.choice(indices)
+            previous = _last_index.get(category)
+            indices = [i for i in range(len(options)) if i != previous]
+            index = random.choice(indices)
 
-        _last_indice[category] = indice
+        _last_index[category] = index
 
     data = {"t": address_suffix()}
     data.update(kwargs)
 
-    return opcoes[indice].format(**data)
+    return options[index].format(**data)

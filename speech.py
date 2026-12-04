@@ -1,21 +1,14 @@
-"""
-Voz do Jarvis (Piper).
+"""Jarvis speech output using Piper.
 
-Dois jeitos de falar, escolhidos sozinhos:
+Choose between two backends automatically. PiperProcess runs piper-tts in process, tracks
+when each phrase finishes synthesis and how much audio has played, and detects the end of
+speech even when the next phrase is slow to synthesize. PiperCLI pipes audio from the
+piper executable and estimates completion from inactivity, which can be inaccurate for
+slow voices.
 
-1) PiperEmProcesso (preferido): usa a biblioteca piper-tts dentro do
-   próprio Jarvis. Assim ele SABE exatamente quando cada frase terminou
-   de ser sintetizada e quanto áudio tocou — "terminou de falar" é
-   preciso, mesmo quando a voz demora pra gerar a frase seguinte.
-
-2) PiperCLI (reserva): o executável `piper` por pipe. Só adivinha o fim
-   pela ociosidade do áudio, então pode errar em vozes lentas.
-
-Sincronia com a tela: falar(texto, on_start=f) chama f() no instant em
-que o PRIMEIRO som daquele texto sai no alto-falante (a fila toca os
-textos em sequência, então cada bloco dispara no seu momento). Só o
-PiperEmProcesso sabe fazer isso (suporta_sincronia = True); o PiperCLI
-chama f() na hora, e quem usa deve falar um bloco por vez (ver
+For screen synchronization, speak(text, on_start=f) calls f() when the first sound for the
+text reaches the speaker. The queue plays blocks in order. PiperProcess supports this
+timing. PiperCLI calls f() immediately, so callers should speak one block at a time (see
 morning_routine.py).
 """
 
@@ -35,7 +28,7 @@ from events import bus,emit
 from utils import clear_text_for_voice
 
 # Latency from aplay until sound actually comes out of the speaker.
-MARGEM_ALSA = 0.3
+ALSA_MARGIN = 0.3
 
 # Speech volume (for interface reactivity): analysis window, delay before the
 # sound reaches the speaker, and RMS value counted as "maximum volume".
@@ -50,7 +43,7 @@ PLAYBACK_STALL_TIMEOUT = 4.0
 
 
 def _model_rate():
-    """Taxa de amostragem da voz (lida do .onnx.json; padrão 22050)."""
+    """Read the voice sample rate from .onnx.json, defaulting to 22050."""
 
     try:
 
@@ -110,7 +103,7 @@ def _close(proc):
 
 
 def _execute_action(action):
-    """Roda um callback de sincronia sem nunca derrubar a voz."""
+    """Run a synchronization callback without interrupting speech on failure."""
 
     try:
         action()
@@ -121,7 +114,7 @@ def _execute_action(action):
 class PiperProcess:
 
     name = "Piper em process"
-    suporta_sincronia = True
+    supports_synchronization = True
 
     def __init__(self):
 
@@ -133,14 +126,14 @@ class PiperProcess:
         self._voice = PiperVoice.load(PIPER_MODEL)
 
         self.rate = int(self._voice.config.sample_rate)
-        self._bytes_por_second = self.rate * 2  # S16_LE, mono
+        self._bytes_per_second = self.rate * 2  # S16_LE, mono
 
         self._lock = threading.Lock()
         self._queue = queue.Queue()
-        self._enviadas = 0
-        self._concluidas = 0
+        self._submitted = 0
+        self._completed = 0
         self._playback_failed = False
-        self.tocando_ate = 0.0
+        self.playing_until = 0.0
         self._last_progress = time.time()
 
         # Volume event schedule: (playback time, level 0..1).
@@ -178,8 +171,8 @@ class PiperProcess:
 
         else:
 
-            for pedaco in voice.synthesize(text):
-                yield pedaco.audio_int16_bytes
+            for chunk in voice.synthesize(text):
+                yield chunk.audio_int16_bytes
 
     def _play(self,data,on_start=None):
 
@@ -189,10 +182,10 @@ class PiperProcess:
         # it would delay the card (and orb level) by several seconds.
         with self._lock:
 
-            start_sound = max(time.time(),self.tocando_ate)
+            start_sound = max(time.time(),self.playing_until)
 
-            self.tocando_ate = (
-                start_sound + len(data) / self._bytes_por_second
+            self.playing_until = (
+                start_sound + len(data) / self._bytes_per_second
             )
 
             self._last_progress = time.time()
@@ -202,7 +195,7 @@ class PiperProcess:
         if on_start is not None:
             self._schedule_action(on_start,start_sound + DELAY_VISUAL)
 
-        for tentativa in range(2):
+        for attempt in range(2):
 
             try:
 
@@ -212,7 +205,7 @@ class PiperProcess:
 
             except (BrokenPipeError,OSError,ValueError):
 
-                if tentativa == 1:
+                if attempt == 1:
                     raise
 
                 print("[voice] Reopening audio playback.")
@@ -223,34 +216,32 @@ class PiperProcess:
             self._last_progress = time.time()
 
     def _schedule_action(self,action,instant):
-        """Dispara `acao` no instant em que o som correspondente toca."""
+        """Trigger the action when its corresponding sound plays."""
 
         wait = max(0.0,instant - time.time())
 
-        temporizador = threading.Timer(wait,_execute_action,args=(action,))
-        temporizador.daemon = True
-        temporizador.start()
+        timer = threading.Timer(wait,_execute_action,args=(action,))
+        timer.daemon = True
+        timer.start()
 
     def _schedule_levels(self,data,start_sound):
-        """
-        Calcula o volume (RMS) de cada janela de 40 ms do áudio e agenda
-        um event "level" para o instant em que ela TOCA, assim o orbe
-        bate junto com a voz. Só trabalha se houver interface conectada.
+        """Compute RMS volume for each 40 ms window and schedule a level event for playback
+        so the orb follows the voice. Only run when an interface is connected.
         """
 
-        if not bus.has_clientes():
+        if not bus.has_clients():
             return
 
-        amostras = array.array("h")
-        amostras.frombytes(data[: len(data) // 2 * 2])
+        samples = array.array("h")
+        samples.frombytes(data[: len(data) // 2 * 2])
 
-        tamanho = max(1,int(self.rate * WINDOW_LEVEL))
+        size = max(1,int(self.rate * WINDOW_LEVEL))
 
         items = []
 
-        for indice in range(0,len(amostras),tamanho):
+        for index in range(0,len(samples),size):
 
-            block = amostras[indice:indice + tamanho]
+            block = samples[index:index + size]
 
             if not block:
                 break
@@ -259,7 +250,7 @@ class PiperProcess:
 
             instant = (
                 start_sound
-                + (indice / self.rate)
+                + (index / self.rate)
                 + DELAY_VISUAL
             )
 
@@ -267,7 +258,7 @@ class PiperProcess:
 
         # At the end of the chunk, volume returns to zero.
         items.append((
-            start_sound + len(data) / self._bytes_por_second + DELAY_VISUAL,
+            start_sound + len(data) / self._bytes_per_second + DELAY_VISUAL,
             0.0
         ))
 
@@ -323,7 +314,7 @@ class PiperProcess:
                 print(f"[!] Erro ao falar: {e}")
                 with self._lock:
                     self._playback_failed = True
-                    self.tocando_ate = time.time()
+                    self.playing_until = time.time()
 
             finally:
 
@@ -332,7 +323,7 @@ class PiperProcess:
                     _execute_action(pending)
 
                 with self._lock:
-                    self._concluidas += 1
+                    self._completed += 1
                     self._last_progress = time.time()
 
     def speak(self,text,on_start=None):
@@ -347,16 +338,14 @@ class PiperProcess:
             return
 
         with self._lock:
-            self._enviadas += 1
+            self._submitted += 1
             self._last_progress = time.time()
 
         self._queue.put((text,on_start))
 
     def wait_end(self,margin=0.2):
-        """
-        Espera TODAS as frases enviadas serem sintetizadas e o som
-        acabar de tocar. A contagem de frases é exata: um intervalo
-        enquanto a voz gera a próxima frase não engana mais.
+        """Wait for all submitted phrases to finish synthesis and playback. Counting phrases
+        prevents a gap during synthesis from being mistaken for completion.
         """
 
         completed = False
@@ -365,17 +354,17 @@ class PiperProcess:
             now = time.time()
 
             with self._lock:
-                pending = self._enviadas - self._concluidas
-                end = self.tocando_ate
-                parado_ha = now - self._last_progress
+                pending = self._submitted - self._completed
+                end = self.playing_until
+                stalled_for = now - self._last_progress
 
-            if pending <= 0 and now >= end + MARGEM_ALSA:
+            if pending <= 0 and now >= end + ALSA_MARGIN:
                 with self._lock:
                     completed = not self._playback_failed
                     self._playback_failed = False
                 break
 
-            if pending > 0 and parado_ha > WITHOUT_PROGRESS_MAX:
+            if pending > 0 and stalled_for > WITHOUT_PROGRESS_MAX:
                 print("[!] A voz parou de responder; seguindo em frente.")
                 break
 
@@ -394,13 +383,12 @@ class PiperProcess:
 
 
 class PiperCLI:
-    """
-    Piper -> Python -> aplay (executável `piper` por pipe). O Python
-    fica no meio só pra medir o áudio (bytes / taxa por segundo).
+    """Pipe Piper CLI output through Python to aplay so Python can measure audio duration
+    from the byte count and rate.
     """
 
     name = "Piper executável (reserva)"
-    suporta_sincronia = False
+    supports_synchronization = False
 
     # No new Piper audio for this long means it has finished.
     IDLE_END = 1.5
@@ -413,9 +401,9 @@ class PiperCLI:
         self.proc = None
         self.aplay = None
         self.rate = _model_rate()
-        self._bytes_por_second = self.rate * 2
+        self._bytes_per_second = self.rate * 2
         self._lock = threading.Lock()
-        self.tocando_ate = 0.0
+        self.playing_until = 0.0
         self.last_audio = 0.0
         self.last_request = 0.0
         self.start()
@@ -489,9 +477,9 @@ class PiperCLI:
 
                 with self._lock:
 
-                    self.tocando_ate = (
-                        max(now,self.tocando_ate)
-                        + len(data) / self._bytes_por_second
+                    self.playing_until = (
+                        max(now,self.playing_until)
+                        + len(data) / self._bytes_per_second
                     )
 
                     self.last_audio = time.time()
@@ -538,7 +526,7 @@ class PiperCLI:
             now = time.time()
 
             with self._lock:
-                end = self.tocando_ate
+                end = self.playing_until
                 last = self.last_audio
                 request = self.last_request
 
@@ -552,7 +540,7 @@ class PiperCLI:
 
             elif (
                 now - last >= self.IDLE_END
-                and now >= end + MARGEM_ALSA
+                and now >= end + ALSA_MARGIN
             ):
                 completed = True
                 break
@@ -568,7 +556,7 @@ class PiperCLI:
 
 
 def PersistentPiper():
-    """Escolhe o melhor jeito de falar disponível."""
+    """Select the best available speech backend."""
 
     try:
 

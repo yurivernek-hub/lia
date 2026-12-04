@@ -19,7 +19,7 @@ WORDS_STOP = {
 
 
 def _user_requested_stop():
-    """Texto digitado 'stop'/'cancel' durante a tarefa: consome e para."""
+    """Consume a typed 'stop' or 'cancel' and stop the task."""
 
     text = bus.peek_text()
 
@@ -37,7 +37,7 @@ def _user_requested_stop():
 
 
 def _speak(voice,text):
-    """Fala uma frase da Lia mostrando-a na interface (como as outras)."""
+    """Speak a LIA phrase and display it in the interface like other responses."""
 
     print(f"\n{text}\n")
 
@@ -49,15 +49,13 @@ def _speak(voice,text):
 
 
 def process_with_tools(command,voice,mic_stream,second_plan=False):
-    """
-    Tarefa em várias etapas (tarefa.py), numa thread (tarefas_bg.py).
+    """Run a multi-step task (task.py) in a worker thread (background_tasks.py).
 
-    Em primeiro plano a Lia espera, atendendo confirmações (sudo, por voz
-    ou botão) e "stop" digitado, e fala o resultado. Se a tarefa passar de
-    TAREFA_PRIMEIRO_PLANO_SEGUNDOS ela vai pro segundo plano: a Lia avisa,
-    volta a ouvir, e o resultado entra na fila do ControleDeVoz.
-    Com segundo_plano=True (pedido explícito) nasce já em segundo plano.
-    Pedido simples (clima, abrir app, pesquisa) é uma tarefa de um passo.
+    In the foreground, LIA handles sudo confirmations by voice or button, listens for a
+    typed stop and speaks the result. After the foreground time limit she announces the
+    switch to the background and resumes listening. VoiceController queues the result. An
+    explicit background request starts detached. Simple requests such as weather, opening
+    an app or searching take one step.
     """
 
     ger = background_tasks.get_manager()
@@ -67,7 +65,7 @@ def process_with_tools(command,voice,mic_stream,second_plan=False):
 
     if te is None:
 
-        n = ger.max_simultaneas
+        n = ger.max_concurrent
         how_many = {1: "one",2: "two",3: "three"}.get(n,str(n))
 
         _speak(
@@ -95,13 +93,13 @@ def process_with_tools(command,voice,mic_stream,second_plan=False):
 
     # ---- foreground: wait for the task, handling any requests it makes ----
 
-    confirmador = VoiceConfirmer(voice,mic_stream)
+    confirmer = VoiceConfirmer(voice,mic_stream)
     start = time.time()
-    avisou = False
+    notified = False
 
     def pending_warning():
         return (
-            not avisou and te.n_steps >= 1 and not te.first_confirm
+            not notified and te.n_steps >= 1 and not te.first_confirm
         )
 
     while True:
@@ -110,7 +108,7 @@ def process_with_tools(command,voice,mic_stream,second_plan=False):
         if pending_warning():
 
             voice.speak(f"One moment{address_suffix()}.")
-            avisou = True
+            notified = True
 
         if te.finished.wait(0.05):
             break
@@ -121,7 +119,7 @@ def process_with_tools(command,voice,mic_stream,second_plan=False):
 
             te.respond(
                 request,
-                confirmador.confirm(
+                confirmer.confirm(
                     request.tool,request.description,request.args
                 )
             )

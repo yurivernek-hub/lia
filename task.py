@@ -1,27 +1,18 @@
-"""
-Execução de tarefas em várias etapas (o "agent" da Lia).
+"""Multi-step task execution for LIA's agent.
 
-Uma Tarefa conversa com o modelo em ciclo: o modelo pede uma ferramenta,
-a Tarefa executa de verdade, devolve o resultado REAL e o modelo decide o
-próximo passo (outra ferramenta, corrigir um erro, testar de novo) até
-terminar ou até a Tarefa explicar por que não conseguiu.
+A task asks the model for a tool, executes it and returns the actual result. The model
+chooses the next step, corrects errors or retries until it finishes or explains why it
+stopped.
 
-Por que existe separada do fluxo de voz:
-  - NÃO sabe de voz, microphone nem barramento: tudo entra por parâmetros
-    (confirmador, cancelado, ao_passo, emitir, tools). Hoje o fluxo
-    de voz roda uma Tarefa na thread principal; o MVP 2 roda a MESMA
-    Tarefa numa thread de segundo plano, só trocando os parâmetros.
-  - Tem a lista de mensagens PRÓPRIA (o llm.historico global é cortado em
-    MAX_HISTORICO e cada passo gasta duas mensagens: uma task longa
-    perderia o próprio pedido). Só o resumo final vai pro histórico global.
+Voice, microphone and bus dependencies are passed in through callbacks and tools. The same
+task can run in a foreground or background thread with different callbacks. Each task owns
+its message history because two messages per step could otherwise push the original
+request out of the limited global history. Only the final summary goes to the global
+history.
 
-Regras:
-  - Confirmação só pra comando com sudo (tools.exige_confirmation).
-  - Limites: passos (iterações do modelo), tempo total e falhas repetidas
-    da MESMA call. Estourou: o modelo é chamado SEM tools pra
-    explicar o que fez e por que parou.
-  - Nada de "deu certo" sem evidência: se a última execução de comando
-    failed e o modelo tenta encerrar, ele é avisado uma vez.
+Confirm sudo commands. Limit model iterations, elapsed time and repeated failures of the
+same call. When a limit is reached the model explains its progress without tools. If it
+claims completion after the last command failed, warn it once.
 """
 
 import json
@@ -35,10 +26,10 @@ import groq
 from memory import address_suffix
 import config
 import llm
-from events import emit as _emit_barramento
+from events import emit as _emit_event_bus
 from tools import (
     TOOLS_GROQ,
-    FUNCTIONS_DISPONIVEIS,
+    AVAILABLE_FUNCTIONS,
     set_cancellation,
     describe_call_tool,
     requires_confirmation,
@@ -51,9 +42,9 @@ MAX_STEPS = getattr(config,"TAREFA_MAX_PASSOS",12)
 LIMIT_SECONDS = getattr(config,"TAREFA_LIMITE_SEGUNDOS",240)
 MAX_TOKENS = getattr(config,"TAREFA_MAX_TOKENS",4096)
 MAX_RESULT = getattr(config,"TAREFA_MAX_RESULTADO",3000)
-MAX_REPETICOES = 3
-MANTER_RESULTS = 6      # tool results retained in full
-CORTE_RESULT_OLD = 300
+MAX_REPETITIONS = 3
+RESULTS_TO_KEEP = 6      # tool results retained in full
+OLD_RESULT_CUTOFF = 300
 
 # Confirmer responses.
 YES = "sim"
@@ -61,7 +52,7 @@ NOT = "nao"
 WITHOUT_RESPONSE = "sem_resposta"
 
 
-MODO_TASK = """
+TASK_MODE = """
 
 === TASK MODE ===
 You can use tools several times in a row to finish a task. After each
@@ -108,10 +99,8 @@ the final answer.
 
 
 class Confirmer:
-    """
-    Quem pergunta ao usuário "posso?". confirmar() devolve SIM, NAO ou
-    SEM_RESPOSTA. Em primeiro plano é por voz/botão (tool_flow);
-    em segundo plano (MVP 2) o pedido entra na fila de mensagens.
+    """Ask the user for permission. confirm() returns YES, NOT or WITHOUT_RESPONSE.
+    Foreground tasks use voice or button input. Background tasks queue the request.
     """
 
     def confirm(self,tool,description,args):
@@ -135,28 +124,28 @@ class Task:
         self,
         request,
         context=None,
-        confirmador=None,
+        confirmer=None,
         cancelled=None,
-        ao_step=None,
+        on_step=None,
         emit=None,
         tools=None,
         task_id=None,
         max_steps=None,
         limit_seconds=None,
-        bloquear=None,
+        block_tool=None,
     ):
 
         self.request = request
         self.context = list(context or [])
-        self.confirmador = confirmador
+        self.confirmer = confirmer
         self.cancelled = cancelled or (lambda: False)
-        self.ao_step = ao_step
-        self.emit = emit if emit is not None else _emit_barramento
+        self.on_step = on_step
+        self.emit = emit if emit is not None else _emit_event_bus
         self.id = task_id
 
         # block(name) -> True: the tool cannot run now (for example,
         # tools that affect the screen when the task runs in the background).
-        self.bloquear = bloquear
+        self.block_tool = block_tool
         self.max_steps = max_steps or MAX_STEPS
 
         # None = the default (LIMIT_SECONDS); 0 = no time limit.
@@ -177,15 +166,15 @@ class Task:
         self.steps = []
         self.n_tools = 0
         self.search = None
-        self._falhas = {}
+        self._failures = {}
         self._last_execution_failed = False
         self._last_error_execution = ""
         self._last = None
-        self._reflexoes = 0
-        self._reflexoes_numbers = 0
-        self._escreveu = False
-        self._executou_ok = False
-        self._revisado = False
+        self._reflections = 0
+        self._reflections_numbers = 0
+        self._wrote = False
+        self._ran_ok = False
+        self._reviewed = False
         self._evidence = _numbers(request)
 
     # ------------------------------------------------------------------
@@ -195,7 +184,7 @@ class Task:
         messages = (
             [{
                 "role": "system",
-                "content": llm.instruction_for(self.request) + MODO_TASK
+                "content": llm.instruction_for(self.request) + TASK_MODE
             }]
             + self.context
             + [{"role": "user","content": self.request}]
@@ -230,7 +219,7 @@ class Task:
     def _loop(self,messages):
 
         start = time.time()
-        iteracoes = 0
+        iterations = 0
 
         while True:
 
@@ -244,12 +233,12 @@ class Task:
                     messages,"the time limit for this task was reached"
                 )
 
-            if iteracoes >= self.max_steps:
+            if iterations >= self.max_steps:
                 return self._force_final(
                     messages,"the step limit for this task was reached"
                 )
 
-            iteracoes += 1
+            iterations += 1
 
             self._compact(messages)
 
@@ -275,9 +264,9 @@ class Task:
 
                     continue
 
-                if self._last_execution_failed and self._reflexoes < 1:
+                if self._last_execution_failed and self._reflections < 1:
 
-                    self._reflexoes += 1
+                    self._reflections += 1
 
                     messages.append({
                         "role": "system",
@@ -300,9 +289,9 @@ class Task:
                     if self.n_tools else []
                 )
 
-                if without_origin and self._reflexoes_numbers < 1:
+                if without_origin and self._reflections_numbers < 1:
 
-                    self._reflexoes_numbers += 1
+                    self._reflections_numbers += 1
 
                     print(
                         "[↻ Revisão: números sem origem nas tools: "
@@ -329,12 +318,12 @@ class Task:
                 # request (for example, a log containing a chip name instead of the
                 # temperature). Review it once before finishing.
                 if (
-                    self._escreveu
-                    and self._executou_ok
-                    and not self._revisado
+                    self._wrote
+                    and self._ran_ok
+                    and not self._reviewed
                 ):
 
-                    self._revisado = True
+                    self._reviewed = True
 
                     messages.append({
                         "role": "system",
@@ -353,11 +342,11 @@ class Task:
 
                     continue
 
-                return self._concluir(text)
+                return self._complete(text)
 
             # ---- with tools: execute them all, in order ----
 
-            analisadas = []
+            analyzed = []
 
             for c in calls:
 
@@ -372,7 +361,7 @@ class Task:
                     args = None
                     raw = "{}"   # Groq rejects invalid JSON in the history
 
-                analisadas.append((c,args,raw))
+                analyzed.append((c,args,raw))
 
             messages.append({
                 "role": "assistant",
@@ -386,13 +375,13 @@ class Task:
                             "arguments": raw
                         }
                     }
-                    for c,_,raw in analisadas
+                    for c,_,raw in analyzed
                 ]
             })
 
             stop = None
 
-            for c,args,_ in analisadas:
+            for c,args,_ in analyzed:
 
                 if stop:
 
@@ -408,7 +397,7 @@ class Task:
                 messages.append({
                     "role": "tool",
                     "tool_call_id": c.id,
-                    "content": self._serializar(result)
+                    "content": self._serialize(result)
                 })
 
             if stop == "cancelada":
@@ -435,14 +424,14 @@ class Task:
             # emitted its widget. Avoid a second model round trip just to
             # restate those same values; let the voice flow speak immediately.
             if (
-                len(analisadas) == 1
-                and analisadas[0][0].function.name == "mostrar_clima"
+                len(analyzed) == 1
+                and analyzed[0][0].function.name == "mostrar_clima"
                 and self._last
                 and self._last[0] == "mostrar_clima"
                 and self._last[1].get("success")
             ):
                 print("[⚡ Forecast widget ready; skipping follow-up model call.]")
-                return self._concluir(
+                return self._finish(
                     generate_response_tool("mostrar_clima", self._last[1])
                 )
 
@@ -452,7 +441,7 @@ class Task:
 
     def _call_model(self,messages,tools=True):
 
-        parametros = dict(
+        parameters = dict(
             model=config.GROQ_MODEL,
             messages=messages,
             temperature=0.2,
@@ -461,27 +450,27 @@ class Task:
         )
 
         if tools and self.tools_groq:
-            parametros["tools"] = self.tools_groq
-            parametros["tool_choice"] = "auto"
+            parameters["tools"] = self.tools_groq
+            parameters["tool_choice"] = "auto"
 
-        tentativas = 0
+        attempts = 0
         start_call = time.perf_counter()
 
         while True:
 
             try:
 
-                pacote = llm.GROQ_CLIENT.chat.completions.create(**parametros)
+                packet = llm.GROQ_CLIENT.chat.completions.create(**parameters)
 
                 # Diagnostics: how long each call takes and how many tokens it
                 # uses (Groq limits are per minute).
-                uso = getattr(pacote,"usage",None)
+                usage = getattr(packet,"usage",None)
 
                 print(
                     f"[⏱ Modelo: {time.perf_counter() - start_call:.1f} s"
                     + (
-                        f", {getattr(uso,'total_tokens','?')} tokens"
-                        if uso else ""
+                        f", {getattr(usage,'total_tokens','?')} tokens"
+                        if usage else ""
                     )
                     + "]"
                 )
@@ -493,26 +482,26 @@ class Task:
                 wait = _wait_of_limit(e)
 
                 # A short wait is worthwhile; after a long wait, give up and explain why.
-                if tentativas >= 2 or wait > 25:
+                if attempts >= 2 or wait > 25:
                     raise
 
-                tentativas += 1
+                attempts += 1
 
                 print(f"\n[ℹ] Limite do Groq: esperando {wait:.0f} s...")
 
                 time.sleep(wait)
 
-        escolhas = getattr(pacote,"choices",None) or []
+        choices = getattr(packet,"choices",None) or []
 
-        if not escolhas:
+        if not choices:
             raise RuntimeError("The model returned no choices.")
 
-        return escolhas[0].message,getattr(escolhas[0],"finish_reason",None)
+        return choices[0].message,getattr(choices[0],"finish_reason",None)
 
     # ------------------------------------------------------------------
 
     def _execute_call(self,call,args):
-        """Devolve (resultado, sinal de parada ou None)."""
+        """Return the result and a stop signal or None."""
 
         name = call.function.name or ""
 
@@ -533,7 +522,7 @@ class Task:
                 "error": "Skipped: the user stopped the task."
             },"usuario"
 
-        function = FUNCTIONS_DISPONIVEIS.get(name)
+        function = AVAILABLE_FUNCTIONS.get(name)
 
         if not function or (
             self.allowed is not None and name not in self.allowed
@@ -544,7 +533,7 @@ class Task:
                 "error": f"The tool {name} doesn't exist."
             },None
 
-        if self.bloquear and self.bloquear(name):
+        if self.block_tool and self.block_tool(name):
 
             return {
                 "success": False,
@@ -571,18 +560,18 @@ class Task:
             task=self.id
         )
 
-        if self.ao_step:
+        if self.on_step:
 
             try:
-                self.ao_step(n,name,args,description,confirm)
+                self.on_step(n,name,args,description,confirm)
             except Exception as e:
                 print(f"[!] Erro no aviso de passo: {e}")
 
         if confirm:
 
             decision = (
-                self.confirmador.confirm(name,description,args)
-                if self.confirmador else NOT
+                self.confirmer.confirm(name,description,args)
+                if self.confirmer else NOT
             )
 
             if decision == WITHOUT_RESPONSE:
@@ -642,10 +631,10 @@ class Task:
         self._last = (name,result)
 
         if success and name in ("criar_arquivo","editar_arquivo"):
-            self._escreveu = True
+            self._wrote = True
 
         if success and name == "executar_comando":
-            self._executou_ok = True
+            self._ran_ok = True
 
         if name == "executar_comando":
 
@@ -665,17 +654,17 @@ class Task:
 
         if not success:
 
-            assinatura = (
+            signature = (
                 name,
                 json.dumps(args,sort_keys=True,ensure_ascii=False)
             )
 
-            self._falhas[assinatura] = self._falhas.get(assinatura,0) + 1
+            self._failures[signature] = self._failures.get(signature,0) + 1
 
-            if self._falhas[assinatura] >= MAX_REPETICOES:
+            if self._failures[signature] >= MAX_REPETITIONS:
                 return result,"repetida"
 
-            if self._falhas[assinatura] == MAX_REPETICOES - 1:
+            if self._failures[signature] == MAX_REPETITIONS - 1:
 
                 result["notice"] = (
                     "This exact call already failed twice. Change your "
@@ -688,37 +677,35 @@ class Task:
 
     @staticmethod
     def _compact(messages):
-        """
-        Tarefa longa = muitos resultados. Só os mais recentes ficam por
-        inteiro; os antigos viram um resumo curto (economiza tokens e
-        evita estourar o limite do Groq). O pedido e as conclusões ficam.
+        """Keep recent tool results in full and shorten older ones to save tokens and stay
+        within Groq limits. Preserve the request and conclusions.
         """
 
         indices = [
             i for i,m in enumerate(messages) if m["role"] == "tool"
         ]
 
-        for i in indices[:-MANTER_RESULTS]:
+        for i in indices[:-RESULTS_TO_KEEP]:
 
             content = messages[i]["content"]
 
-            if len(content) > CORTE_RESULT_OLD + 40:
+            if len(content) > OLD_RESULT_CUTOFF + 40:
 
                 messages[i] = {
                     **messages[i],
                     "content": (
-                        content[:CORTE_RESULT_OLD]
+                        content[:OLD_RESULT_CUTOFF]
                         + " ...[older output trimmed]"
                     )
                 }
 
     def _numbers_without_origin(self,text):
-        """Números ditos na resposta que nenhuma ferramenta mostrou."""
+        """Numbers in the response that no tool reported."""
 
         return sorted(_numbers(text) - self._evidence)
 
     def _force_final(self,messages,reason):
-        """Estouro de limite: o modelo explica o que fez, sem tools."""
+        """When a limit is reached, ask the model to explain its progress without tools."""
 
         messages = messages + [{
             "role": "system",
@@ -750,7 +737,7 @@ class Task:
 
         return self._finish("limite",text)
 
-    def _concluir(self,text):
+    def _complete(self,text):
 
         if not text and self._last:
 
@@ -788,12 +775,12 @@ class Task:
         self.emit("state",state=name)
 
     @staticmethod
-    def _serializar(result):
+    def _serialize(result):
 
         return json.dumps(result,ensure_ascii=False)[:MAX_RESULT]
 
     def _log(self):
-        """Resumo curto do que foi feito (vai pro histórico da conversa)."""
+        """Short summary of completed work for the conversation history."""
 
         items = []
 
@@ -820,9 +807,9 @@ _RE_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
 def _numbers(text):
-    """Números (2+ dígitos) de um texto, sem separador de milhar."""
+    """Extract numbers with two or more digits and remove thousands separators."""
 
-    achados = set()
+    matches_found = set()
 
     for raw in _RE_NUMBER.findall(text or ""):
 
@@ -832,20 +819,18 @@ def _numbers(text):
             n = n[:-2]
 
         if len(n.replace(".","")) >= 2:
-            achados.add(n)
+            matches_found.add(n)
 
-    return achados
+    return matches_found
 
 
 def _numbers_evidence(text):
-    """
-    Como _numeros(), mas para o que as FERRAMENTAS mostraram: além de cada
-    número, vale ele arredondado (28.4 -> 28 ou 29; 30.5 -> 30 ou 31).
-    Sem isso, falar "28 graus" depois de a ferramenta dizer 28.4 parecia
-    número inventado e forçava uma call extra ao modelo (lenta).
+    """Like _numbers(), but include rounded tool results (28.4 can be 28 or 29, and 30.5 can
+    be 30 or 31). This avoids an unnecessary model call when the assistant says "28
+    degrees" for 28.4.
     """
 
-    achados = _numbers(text)
+    matches_found = _numbers(text)
 
     for raw in _RE_NUMBER.findall(text or ""):
 
@@ -854,16 +839,16 @@ def _numbers_evidence(text):
         except ValueError:
             continue
 
-        for inteiro in (math.floor(value),math.ceil(value),int(value + 0.5)):
+        for integer in (math.floor(value),math.ceil(value),int(value + 0.5)):
 
-            if len(str(inteiro)) >= 2:
-                achados.add(str(inteiro))
+            if len(str(integer)) >= 2:
+                matches_found.add(str(integer))
 
-    return achados
+    return matches_found
 
 
 def _wait_of_limit(error):
-    """Segundos pedidos pelo Groq (cabeçalho retry-after); padrão 5."""
+    """Seconds requested by Groq in retry-after, defaulting to 5."""
 
     try:
         return float(error.response.headers.get("retry-after"))

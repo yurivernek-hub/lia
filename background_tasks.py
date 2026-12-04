@@ -1,26 +1,15 @@
-"""
-Tarefas em segundo plano da Lia.
+"""LIA background tasks.
 
-Toda task com tools roda numa THREAD própria (a mesma Tarefa do
-MVP 1, task.py). O que muda é quem espera por ela:
+Each tool-enabled task runs in its own thread using the same Task implementation as the
+first version. In attached mode the main thread waits, handles voice or button
+confirmations, accepts a typed stop and updates the interface. Once the foreground time
+limit expires, LIA announces that the task will continue in the background and resumes
+listening for the wake word. Explicit background requests start detached.
 
-  - "Anexada": a thread principal espera, atendendo confirmações (voz ou
-    botão), "stop" digitado e a interface, como no MVP 1. Se passar de
-    PRIMEIRO_PLANO_SEGUNDOS, ela é DESANEXADA: a Lia avisa que vai
-    continuar em segundo plano e o loop volta a ouvir a wake word.
-  - Em segundo plano (pedido explícito, "in the background..."): nasce
-    desattached. A thread principal segue a vida normal.
-
-Uma task desattached nunca speech, nunca escuta e nunca mexe no estado da
-interface. Ela só:
-  - termina e entra na fila do ControleDeVoz como mensagem de resultado
-    (a Lia speech quando o usuário estiver livre);
-  - precisa de confirmação (sudo) e entra na fila como mensagem
-    interativa (a Lia pergunta no momento certo; sem resposta, cancela);
-  - emite events "task" pra interface (id, estado, passo).
-
-Ferramentas que mexem na tela (clima, notícias, abrir app) ficam
-bloqueadas depois que a task vai pro segundo plano.
+A detached task never speaks, listens or changes the interface state itself. It queues
+results for VoiceController to announce when the user is free, queues interactive sudo
+confirmations (cancelled on silence), and sends task events containing the ID, state and
+step. Screen tools such as weather, news and opening apps are blocked after detachment.
 """
 
 import itertools
@@ -33,8 +22,8 @@ from memory import address_suffix
 import config
 import llm
 from confirmation import VoiceConfirmer
-from voice_control import PRIORIDADE_CONFIRMATION,PRIORIDADE_RESULT
-from events import emit as _emit_barramento
+from voice_control import CONFIRMATION_PRIORITY,RESULT_PRIORITY
+from events import emit as _emit_event_bus
 from task import (
     Task,
     ResultTask,
@@ -61,7 +50,7 @@ TOOLS_OF_SCREEN = {"mostrar_clima","mostrar_noticias","abrir_aplicativo"}
 # files). Only tasks that use one of these get a task graph
 # and can be sent to the background. Questions (weather, news, search,
 # schedule, reminders, etc.) are answered directly without a graph.
-TOOLS_TECNICAS = {"executar_comando","criar_arquivo","editar_arquivo"}
+TECHNICAL_TOOLS = {"executar_comando","criar_arquivo","editar_arquivo"}
 
 TOOLS_SECOND_PLAN = {
     "criar_arquivo","ler_arquivo","listar_diretorio","editar_arquivo",
@@ -99,17 +88,17 @@ _DEFAULT_CANCEL = re.compile(
     re.IGNORECASE
 )
 
-_MENCIONA_TASK = re.compile(r"\b(?:task|job|background)\b",re.IGNORECASE)
+_MENTIONS_TASK = re.compile(r"\b(?:task|job|background)\b",re.IGNORECASE)
 
 
 def request_second_plan(text):
-    """O usuário pediu explicitamente pra fazer em segundo plano?"""
+    """Did the user explicitly request background execution?"""
 
     return bool(DEFAULT_SECOND_PLAN.search(text or ""))
 
 
 def title_short(request):
-    """Até 5 palavras do pedido, sem a frase de segundo plano (para o indicador)."""
+    """Up to five words of the request for the indicator, excluding the background request phrase."""
 
     text = DEFAULT_SECOND_PLAN.sub(" ",request or "")
     text = re.sub(r"\bplease\b"," ",text,flags=re.IGNORECASE)
@@ -119,10 +108,8 @@ def title_short(request):
 
 
 def ensure_sources(text,result):
-    """
-    Se a resposta falada não citou nenhuma das fontes da pesquisa,
-    acrescenta "Sources: A and B." no final (pelo nome do site, nunca
-    o endereço).
+    """If the spoken answer omits all search sources, append "Sources: A and B." using site
+    names without URLs.
     """
 
     names = (result.get("fontes") or [])[:2]
@@ -154,8 +141,8 @@ class RequestConfirmation:
     expired: bool = False
 
 
-class ConfirmadorBridge(Confirmer):
-    """Confirmador da thread da task: pede à thread principal."""
+class ConfirmerBridge(Confirmer):
+    """Forward the task thread's confirmation request to the main thread."""
 
     def __init__(self,running_task):
         self.te = running_task
@@ -173,7 +160,7 @@ class RunningTask:
         self.request = request
         self.context = context
         self.attached = attached
-        self.nasceu_em_second_plan = not attached
+        self.started_in_background = not attached
 
         self.lock = threading.RLock()
         self.finished = threading.Event()
@@ -188,15 +175,15 @@ class RunningTask:
         self.last_decision = None
         self.cancelled_by_user = False
 
-        self.criada = time.time()
+        self.created = time.time()
         self.start = time.time()
         self.steps_info = []       # [{n, description, tool, success}]
-        self.usou_command = False   # has any technical tool been used?
+        self.used_command = False   # has any technical tool been used?
 
     # --- events for the interface ---
 
     def progress(self):
-        """Estado atual para o status falado e para o indicador."""
+        """Current state for spoken status and the indicator."""
 
         return {
             "steps": len(self.steps_info),
@@ -210,18 +197,17 @@ class RunningTask:
         }
 
     def emit(self,type,**data):
-        """
-        Eventos para a interface. "task" vai SEMPRE (o indicador mostra
-        as tarefas, attacheds ou não). "state" (a esfera) só enquanto a
-        task é attached: em segundo plano a Lia não mexe no estado da UI.
+        """Always emit task events so the indicator includes both attached and detached
+        tasks. Emit orb state events only for attached tasks. Background tasks leave the
+        UI state alone.
         """
 
         if type == "passo":
 
             self.step_current = data.get("description") or ""
 
-            if data.get("ferramenta") in TOOLS_TECNICAS:
-                self.usou_command = True
+            if data.get("ferramenta") in TECHNICAL_TOOLS:
+                self.used_command = True
 
             self.steps_info.append({
                 "n": data.get("n"),
@@ -230,7 +216,7 @@ class RunningTask:
                 "success": None,
             })
 
-            _emit_barramento(
+            _emit_event_bus(
                 "task",
                 id=self.id,
                 state="step",
@@ -244,7 +230,7 @@ class RunningTask:
             if self.steps_info:
                 self.steps_info[-1]["success"] = bool(data.get("success"))
 
-            _emit_barramento(
+            _emit_event_bus(
                 "task",
                 id=self.id,
                 state="result",
@@ -253,7 +239,7 @@ class RunningTask:
 
         elif type == "state" and self.attached:
 
-            _emit_barramento("state",**data)
+            _emit_event_bus("state",**data)
 
     def block(self,name):
         return (not self.attached) and name in TOOLS_OF_SCREEN
@@ -314,7 +300,7 @@ class RunningTask:
     # --- confirmation (main thread side, attached) ---
 
     def request_pending(self):
-        """Pedido de confirmação ainda não atendido (uma vez só)."""
+        """Return an unserved confirmation request once."""
 
         with self.lock:
 
@@ -351,12 +337,12 @@ class ManagerOfTasks:
         self,
         control=None,
         first_plan=FIRST_PLAN_SECONDS,
-        max_simultaneas=MAX_SECOND_PLAN,
+        max_concurrent=MAX_SECOND_PLAN,
     ):
 
         self.control = control
         self.first_plan = first_plan if control is not None else 0
-        self.max_simultaneas = max_simultaneas
+        self.max_concurrent = max_concurrent
 
         self._tasks = []
         self._seq = itertools.count(1)
@@ -365,7 +351,7 @@ class ManagerOfTasks:
     # ------------------------------------------------------------------
 
     def active(self):
-        """Tarefas em segundo plano ainda rodando."""
+        """Background tasks that are still running."""
 
         with self._lock:
 
@@ -375,7 +361,7 @@ class ManagerOfTasks:
             ]
 
     def start(self,request,context,second_plan=False):
-        """Começa a task. None = limite de tarefas em segundo plano."""
+        """Start the task. None means the background task limit was reached."""
 
         with self._lock:
 
@@ -384,7 +370,7 @@ class ManagerOfTasks:
                 if not t.attached and not t.finished.is_set()
             ]
 
-            if second_plan and len(em_bg) >= self.max_simultaneas:
+            if second_plan and len(em_bg) >= self.max_concurrent:
                 return None
 
             te = RunningTask(
@@ -404,7 +390,7 @@ class ManagerOfTasks:
             daemon=True
         ).start()
 
-        _emit_barramento(
+        _emit_event_bus(
             "task",
             id=te.id,
             state="started",
@@ -415,21 +401,19 @@ class ManagerOfTasks:
         return te
 
     def detach(self,te):
-        """
-        Manda uma task em primeiro plano pro segundo plano. False se
-        não der: já terminou, está esperando confirmação, já há tarefas
-        demais em segundo plano, ou é só uma pergunta (nunca rodou comando
-        nem mexeu em arquivo): pergunta lenta continua em primeiro plano
-        até responder, sem gráfico e sem virar task de background.
+        """Detach a foreground task. Return False if it finished, awaits confirmation, the
+        background limit was reached, or it is only a question that has never run a
+        command or modified a file. Slow questions stay in the foreground until answered
+        without displaying a background task graph.
         """
 
         if self.control is None:
             return False
 
-        if not te.usou_command:
+        if not te.used_command:
             return False
 
-        if len(self.active()) >= self.max_simultaneas:
+        if len(self.active()) >= self.max_concurrent:
             return False
 
         with te.lock:
@@ -439,7 +423,7 @@ class ManagerOfTasks:
 
             te.attached = False
 
-        _emit_barramento(
+        _emit_event_bus(
             "task",
             id=te.id,
             state="started",
@@ -453,25 +437,25 @@ class ManagerOfTasks:
 
     def _run(self,te):
 
-        longa = te.nasceu_em_second_plan or self.first_plan > 0
+        long_running = te.started_in_background or self.first_plan > 0
 
         try:
 
             task = Task(
                 te.request,
                 context=te.context,
-                confirmador=ConfirmadorBridge(te),
+                confirmer=ConfirmerBridge(te),
                 cancelled=te.cancel_ev.is_set,
-                ao_step=te.register_step,
+                on_step=te.register_step,
                 emit=te.emit,
                 tools=(
                     TOOLS_SECOND_PLAN
-                    if te.nasceu_em_second_plan else None
+                    if te.started_in_background else None
                 ),
                 task_id=te.id,
-                max_steps=BG_MAX_STEPS if longa else None,
-                limit_seconds=BG_LIMIT_SECONDS if longa else None,
-                bloquear=te.block
+                max_steps=BG_MAX_STEPS if long_running else None,
+                limit_seconds=BG_LIMIT_SECONDS if long_running else None,
+                block_tool=te.block
             )
 
             result = task.execute()
@@ -488,7 +472,7 @@ class ManagerOfTasks:
 
         # The final state is emitted BEFORE finalize(): finalize() queues the
         # spoken notice, and the panel needs to know the task has finished.
-        _emit_barramento(
+        _emit_event_bus(
             "task",
             id=te.id,
             state={
@@ -522,13 +506,13 @@ class ManagerOfTasks:
 
         def execute(mic_stream):
 
-            confirmador = ConfirmadorVoice(
+            confirmer = ForegroundVoiceConfirmer(
                 self.control,
                 mic_stream,
                 prefix="About the background task: "
             )
 
-            decision = confirmador.confirm(
+            decision = confirmer.confirm(
                 request.tool,
                 request.description,
                 request.args
@@ -540,7 +524,7 @@ class ManagerOfTasks:
             text="(confirmation request)",
             origin=f"task {te.id}",
             type="confirmation",
-            prioridade=PRIORIDADE_CONFIRMATION,
+            priority=CONFIRMATION_PRIORITY,
             task_id=te.id,
             execute=execute,
             valid=lambda: (
@@ -551,7 +535,7 @@ class ManagerOfTasks:
         )
 
     def _announce_result(self,te):
-        """Chamada pela thread da task quando ela termina desattached."""
+        """Called by a task thread when it finishes detached."""
 
         r = te.result
 
@@ -580,17 +564,17 @@ class ManagerOfTasks:
             text=f"{intro} {response}",
             origin=f"task {te.id}",
             type="result",
-            prioridade=PRIORIDADE_RESULT,
+            priority=RESULT_PRIORITY,
             task_id=te.id,
             title="Background task",
-            ao_deliver=lambda message: self._register_history(
+            on_deliver=lambda message: self._register_history(
                 te,message
             )
         )
 
     @staticmethod
     def _register_history(te,message):
-        """Roda na thread principal (a única que mexe no llm.historico)."""
+        """Run on the main thread, which owns the LLM conversation history."""
 
         log = (te.result.log if te.result else "") or "none"
 
@@ -610,10 +594,9 @@ class ManagerOfTasks:
     # ------------------------------------------------------------------
 
     def respond_about_tasks(self,text):
-        """
-        Perguntas e pedidos sobre as tarefas em segundo plano ("how is the
-        task going?", "cancel the background task"). None se o texto não
-        é sobre isso (o loop segue o caminho normal).
+        """Handle background task requests such as "how is the task going?" or "cancel the
+        background task". Return None for unrelated input so the loop can continue
+        normally.
         """
 
         text = text or ""
@@ -639,7 +622,7 @@ class ManagerOfTasks:
             )
 
         if _DEFAULT_STATUS.search(text) and (
-            active or _MENCIONA_TASK.search(text)
+            active or _MENTIONS_TASK.search(text)
         ):
 
             if not active:
@@ -695,7 +678,7 @@ manager = None
 
 
 def start_manager(control=None):
-    """Chamado no boot (jarvisb.py) com o ControleDeVoz."""
+    """Called at startup by jarvisb.py with the voice controller."""
 
     global manager
 
@@ -705,7 +688,7 @@ def start_manager(control=None):
 
 
 def get_manager():
-    """O gerente do boot, ou um sem controle (nada de segundo plano)."""
+    """Return the startup manager, or one without a controller and background support."""
 
     global manager
 

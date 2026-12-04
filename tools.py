@@ -33,28 +33,28 @@ def is_safe_path(path):
 
         parts = path.replace("\\","/").split("/",1)
         first_part = parts[0].strip().lower()
-        resto = parts[1] if len(parts) > 1 else ""
+        remainder = parts[1] if len(parts) > 1 else ""
 
         if first_part in FOLDERS_NAMED:
 
             base = FOLDERS_NAMED[first_part]
-            target = os.path.join(base,resto) if resto else base
+            target = os.path.join(base,remainder) if remainder else base
 
         else:
 
             target = os.path.join(FOLDER_WORK,path)
 
-    target_resolvido = os.path.realpath(target)
+    resolved_target = os.path.realpath(target)
 
     for folder in FOLDERS_ALLOWED:
 
-        folder_resolvida = os.path.realpath(folder)
+        resolved_folder = os.path.realpath(folder)
 
         if (
-            target_resolvido == folder_resolvida
-            or target_resolvido.startswith(folder_resolvida + os.sep)
+            resolved_target == resolved_folder
+            or resolved_target.startswith(resolved_folder + os.sep)
         ):
-            return target_resolvido
+            return resolved_target
 
     return None
 
@@ -139,7 +139,7 @@ _context = threading.local()
 
 
 def set_cancellation(function):
-    """funcao() -> True quando a tarefa atual foi cancelada. None limpa."""
+    """The callback returns True when the current task is cancelled. Pass None to clear it."""
 
     _context.cancelled = function
 
@@ -155,7 +155,7 @@ def _cancelled():
 
 
 def _cut(text,limit=LIMIT_OUTPUT):
-    """Corta no MEIO: o começo e o fim (onde costuma estar o erro) ficam."""
+    """Trim the middle, keeping the beginning and end, where errors usually appear."""
 
     text = text or ""
 
@@ -172,7 +172,7 @@ def _cut(text,limit=LIMIT_OUTPUT):
 
 
 def tool_edit_file(path="",old_text="",new_text=""):
-    """Troca UM trecho de um arquivo existente (sem reescrever tudo)."""
+    """Replace one passage in an existing file without rewriting the entire text."""
 
     target = is_safe_path(path)
 
@@ -193,9 +193,9 @@ def tool_edit_file(path="",old_text="",new_text=""):
         with open(target,"r",encoding="utf-8") as f:
             content = f.read()
 
-        ocorrencias = content.count(old_text)
+        occurrences = content.count(old_text)
 
-        if ocorrencias == 0:
+        if occurrences == 0:
             return {
                 "success": False,
                 "error": (
@@ -204,11 +204,11 @@ def tool_edit_file(path="",old_text="",new_text=""):
                 )
             }
 
-        if ocorrencias > 1:
+        if occurrences > 1:
             return {
                 "success": False,
                 "error": (
-                    f"The text to replace appears {ocorrencias} times. "
+                    f"The text to replace appears {occurrences} times. "
                     "Include more surrounding lines to make it unique."
                 )
             }
@@ -223,7 +223,7 @@ def tool_edit_file(path="",old_text="",new_text=""):
 
 
 def requires_confirmation(name,args):
-    """Regra única de confirmação: só comando com sudo (como sempre foi)."""
+    """The shared confirmation rule only requires approval for commands containing sudo."""
 
     return name == "executar_comando" and bool(
         re.search(
@@ -235,7 +235,7 @@ def requires_confirmation(name,args):
 
 
 def _kill_group(process):
-    """Encerra o shell e tudo o que ele iniciou (grupo próprio)."""
+    """Terminate the shell and the processes it started in its process group."""
 
     try:
         os.killpg(process.pid,signal.SIGTERM)
@@ -253,15 +253,14 @@ def _kill_group(process):
 
 
 def _run_shell(command,timeout=None):
-    """
-    Roda sem sudo num grupo de processs próprio e sem stdin: um input()
-    num script falha na hora em vez de ler o terminal da Lia.
+    """Run without sudo in a separate process group with stdin closed so input() fails
+    immediately instead of reading LIA's terminal.
 
-    Sem limite de tempo (timeout None): roda até acabar. A cada 0,5 s
-    confere se o usuário cancelou a tarefa; se sim, mata o grupo INTEIRO.
+    A timeout of None allows the process to run until completion. Check for cancellation
+    every 0.5 seconds and terminate the whole group if cancelled.
 
-    Devolve (codigo, saida, erro, motivo), com motivo None (terminou
-    sozinho), "cancelado" ou "tempo" (só se um timeout foi pedido).
+    Return the exit code, stdout, stderr and reason. The reason is None on completion,
+    "cancelado" on cancellation or "tempo" when an explicit timeout expires.
     """
 
     process = subprocess.Popen(
@@ -310,7 +309,7 @@ def _run_shell(command,timeout=None):
 
 def tool_execute_command(command="",timeout=None):
 
-    usa_executor = bool(
+    use_executor = bool(
         re.search(r"\bsudo\b",command,re.IGNORECASE)
     )
 
@@ -326,7 +325,7 @@ def tool_execute_command(command="",timeout=None):
 
     try:
 
-        if usa_executor:
+        if use_executor:
 
             result = subprocess.run(
                 [
@@ -341,13 +340,13 @@ def tool_execute_command(command="",timeout=None):
                 timeout=300
             )
 
-            codigo = result.returncode
+            exit_code = result.returncode
             output = result.stdout
             error = result.stderr
 
         else:
 
-            codigo,output,error,reason = _run_shell(command,limit)
+            exit_code,output,error,reason = _run_shell(command,limit)
 
             if reason == "cancelado":
                 return {
@@ -372,10 +371,10 @@ def tool_execute_command(command="",timeout=None):
                 }
 
         return {
-            "success": codigo == 0,
+            "success": exit_code == 0,
             "saida": _cut(output),
             "erro_saida": _cut(error),
-            "codigo_retorno": codigo
+            "codigo_retorno": exit_code
         }
 
     except subprocess.TimeoutExpired:
@@ -389,7 +388,7 @@ def tool_execute_command(command="",timeout=None):
 
 
 
-FUNCTIONS_DISPONIVEIS = {
+AVAILABLE_FUNCTIONS = {
     "criar_lembrete": reminders.tool_create_reminder,
     "listar_lembretes": reminders.tool_list_reminders,
     "cancelar_lembrete": reminders.tool_cancel_reminder,
@@ -419,7 +418,7 @@ TOOLS_WITHOUT_CONFIRMATION = {
     "consultar_calendarios",
 }
 
-TOOLS_GROQ_DEFINICOES = [
+GROQ_TOOL_DEFINITIONS = [
     {
         "name": "criar_lembrete",
         "description": (
@@ -727,8 +726,8 @@ TOOLS_GROQ_DEFINICOES = [
 
 # OpenAI-compatible format required by the Groq API.
 TOOLS_GROQ = [
-    {"type": "function","function": definicao}
-    for definicao in TOOLS_GROQ_DEFINICOES
+    {"type": "function","function": definition}
+    for definition in GROQ_TOOL_DEFINITIONS
 ]
 
 
@@ -765,7 +764,7 @@ def describe_call_tool(name,args):
     return f"run {name}"
 
 
-EXTENSOES_POR_CATEGORY = {
+EXTENSIONS_BY_CATEGORY = {
     "image": {"jpg","jpeg","png","gif","webp","bmp","svg"},
     "code file": {"py","cpp","c","h","js","ts","java","go","rs","sh",
                   "html","css","json","yaml","yml"},
@@ -794,16 +793,16 @@ def classify_item(name):
 
     ext = name.rsplit(".",1)[-1].lower()
 
-    for category,extensoes in EXTENSOES_POR_CATEGORY.items():
+    for category,extensions in EXTENSIONS_BY_CATEGORY.items():
 
-        if ext in extensoes:
+        if ext in extensions:
             return category
 
     return "other type"
 
 
 def generate_response_tool(name,result):
-    """Resposta falada de reserva (se o modelo não formular uma)."""
+    """Fallback spoken response when the model does not provide one."""
 
     if not result.get("success"):
 
@@ -836,19 +835,19 @@ def generate_response_tool(name,result):
         if not items:
             return "The folder is empty."
 
-        contagem = {}
+        count = {}
 
         for item in items:
 
             category = classify_item(item)
-            contagem[category] = contagem.get(category,0) + 1
+            count[category] = count.get(category,0) + 1
 
         parts_summary = [
-            f"{qtd} " + (
+            f"{quantity} " + (
                 PLURAL_CATEGORY.get(category,category)
-                if qtd > 1 else category
+                if quantity > 1 else category
             )
-            for category,qtd in contagem.items()
+            for category,quantity in count.items()
         ]
 
         summary = ", ".join(parts_summary)
@@ -926,7 +925,7 @@ def generate_response_tool(name,result):
 
 
 # Phrases that indicate a file or system request (verb ... object).
-DEFAULT_INTENCAO_SYSTEM = re.compile(
+DEFAULT_SYSTEM_INTENT = re.compile(
     r"\b("
     r"create|make|write|save|generate|read|list|run|execute|delete|"
     r"remove|erase|open|close|access|show|display|view|look|find|"
@@ -960,7 +959,7 @@ DEFAULT_OPEN_APP = re.compile(
 # Questions that probably need current information. This only decides
 # the ROUTE (using tools); the model decides whether to actually search.
 #
-DEFAULT_INTENCAO_WEB = re.compile(
+DEFAULT_WEB_INTENT = re.compile(
     r"\b(search\w*|google|look up|internet|web|news|weather|forecast|"
     r"temperature in|who won|score|latest|today|yesterday|currently|"
     r"current|price of|how much (?:is|are|does)|exchange rate|stock|"
@@ -969,7 +968,7 @@ DEFAULT_INTENCAO_WEB = re.compile(
     re.IGNORECASE
 )
 
-DEFAULT_INTENCAO_CALENDAR = re.compile(
+DEFAULT_CALENDAR_INTENT = re.compile(
     r"\b(calendar|calendars|agenda|agendas|event|events|"
     r"schedule|schedules|appointment|appointments)\b",
     re.IGNORECASE
@@ -977,9 +976,9 @@ DEFAULT_INTENCAO_CALENDAR = re.compile(
 
 def looks_like_system_request(text):
     return bool(
-        DEFAULT_INTENCAO_SYSTEM.search(text)
+        DEFAULT_SYSTEM_INTENT.search(text)
         or DEFAULT_INFO_SYSTEM.search(text)
         or DEFAULT_OPEN_APP.search(text)
-        or DEFAULT_INTENCAO_WEB.search(normalize_text(text))
-        or DEFAULT_INTENCAO_CALENDAR.search(text)
+        or DEFAULT_WEB_INTENT.search(normalize_text(text))
+        or DEFAULT_CALENDAR_INTENT.search(text)
     )

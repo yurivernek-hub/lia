@@ -1,14 +1,11 @@
-"""
-Barramento de events do Jarvis B.
+"""Jarvis B event bus.
 
-O Jarvis é o SERVIDOR de um socket Unix local
-($XDG_RUNTIME_DIR/jarvis.sock) e manda uma linha JSON por event.
-A interface conecta como cliente e só escuta (e pode mandar de volta
-{"action": "confirm"} ou {"action": "cancel"}).
+Jarvis serves a local Unix socket at $XDG_RUNTIME_DIR/jarvis.sock and sends one JSON line
+per event. The interface listens as a client and may reply with {"action": "confirm"} or
+{"action": "cancel"}.
 
-Regra de ouro: nada aqui pode travar ou derrubar o Jarvis. Sem
-cliente conectado, emitir() retorna na hora. Qualquer erro de
-socket só derruba aquele cliente.
+The bus must never block or crash Jarvis. emit() returns immediately without connected
+clients. A socket error disconnects only the affected client.
 """
 
 import json
@@ -33,7 +30,7 @@ class EventBus:
 
         self.path = socket_path()
         self._server = None
-        self._clientes = []
+        self._clients = []
         self._lock = threading.Lock()
         self._last = None
         self._decision = None
@@ -87,7 +84,7 @@ class EventBus:
                     connection.sendall(self._encode(self._last))
 
                 with self._lock:
-                    self._clientes.append(connection)
+                    self._clients.append(connection)
 
                 threading.Thread(
                     target=self._read,
@@ -118,10 +115,10 @@ class EventBus:
 
                     elif action == "text":
 
-                        digitado = str(message.get("text") or "").strip()
+                        typed = str(message.get("text") or "").strip()
 
-                        if digitado:
-                            self._text = digitado
+                        if typed:
+                            self._text = typed
 
         except Exception:
             pass
@@ -133,8 +130,8 @@ class EventBus:
 
         with self._lock:
 
-            if connection in self._clientes:
-                self._clientes.remove(connection)
+            if connection in self._clients:
+                self._clients.remove(connection)
 
         try:
             connection.close()
@@ -148,8 +145,8 @@ class EventBus:
             json.dumps(message,ensure_ascii=False) + "\n"
         ).encode("utf-8")
 
-    def has_clientes(self):
-        return bool(self._clientes)
+    def has_clients(self):
+        return bool(self._clients)
 
     def emit(self,type,**data):
 
@@ -162,17 +159,17 @@ class EventBus:
                 self._last = message
 
             with self._lock:
-                clientes = list(self._clientes)
+                clients = list(self._clients)
 
-            if not clientes:
+            if not clients:
                 return
 
-            pacote = self._encode(message)
+            packet = self._encode(message)
 
-            for connection in clientes:
+            for connection in clients:
 
                 try:
-                    connection.sendall(pacote)
+                    connection.sendall(packet)
                 except Exception:
                     self._remove(connection)
 
@@ -200,7 +197,7 @@ class EventBus:
         return self._text is not None
 
     def peek_text(self):
-        """Olha o texto digitado SEM consumir (pra detectar 'stop')."""
+        """Peek at typed input without consuming it to detect 'stop'."""
         return self._text
 
     def get_text(self):
@@ -219,9 +216,9 @@ class EventBus:
             pass
 
         with self._lock:
-            clientes = list(self._clientes)
+            clients = list(self._clients)
 
-        for connection in clientes:
+        for connection in clients:
             self._remove(connection)
 
         try:

@@ -1,13 +1,9 @@
-"""
-Memória das tarefas recentes: o que foi pedido, como terminou e quais
-arquivos foram criados ou alterados. Sobrevive a reinícios.
+"""Remember recent task requests, outcomes and files created or modified across restarts.
 
-Por que existe: o histórico da conversa é cortado (MAX_HISTORICO) e
-some quando a Lia reinicia. Pedidos como "run the script we made this
-morning" precisam de um lugar confiável para achar o arquivo.
-
-Guarda até MAX_REGISTROS tarefas em
-~/.local/state/jarvisb/tarefas_recentes.json. Só biblioteca padrão.
+Conversation history is limited by MAX_HISTORY and disappears on restart. Requests like
+"run the script we made this morning" need a reliable file reference. Store up to
+MAX_RECORDS tasks in ~/.local/state/jarvisb/tarefas_recentes.json using only the standard
+library.
 """
 
 import datetime as _dt
@@ -20,7 +16,7 @@ FILE = os.path.expanduser("~/.local/state/jarvisb/tarefas_recentes.json")
 MAX_RECORDS = 30
 MAX_SUMMARY = 240
 
-_trava = threading.Lock()
+_lock = threading.Lock()
 
 STOPWORDS = {
     "the","a","an","of","to","in","and","or","for","with","my","me","that",
@@ -46,19 +42,19 @@ def _save(records):
 
         os.makedirs(os.path.dirname(FILE),exist_ok=True)
 
-        temporario = FILE + ".tmp"
+        temporary = FILE + ".tmp"
 
-        with open(temporario,"w",encoding="utf-8") as f:
+        with open(temporary,"w",encoding="utf-8") as f:
             json.dump(records,f,ensure_ascii=False,indent=1)
 
-        os.replace(temporario,FILE)
+        os.replace(temporary,FILE)
 
     except OSError as e:
         print(f"[!] Não consegui salvar a memória de tarefas: {e}")
 
 
 def register(id_task,request,state,response,files,steps=0):
-    """Chamada no fim de cada tarefa (qualquer thread)."""
+    """Called at the end of each task from any thread."""
 
     record = {
         "id": id_task,
@@ -70,7 +66,7 @@ def register(id_task,request,state,response,files,steps=0):
         "steps": steps,
     }
 
-    with _trava:
+    with _lock:
 
         records = _load()
         records.append(record)
@@ -87,12 +83,11 @@ def _words(text):
 
 
 def search(term="",limit=5):
-    """
-    Tarefas recentes que batem com o termo (palavras soltas, qualquer
-    uma). Sem termo: as últimas. Mais novas primeiro.
+    """Return recent tasks matching any word in the search term, newest first. An empty term
+    returns the latest tasks.
     """
 
-    with _trava:
+    with _lock:
         records = _load()
 
     if not records:
@@ -103,7 +98,7 @@ def search(term="",limit=5):
     if not keys:
         return list(reversed(records))[:limit]
 
-    achados = []
+    matches_found = []
 
     for r in reversed(records):
 
@@ -116,18 +111,18 @@ def search(term="",limit=5):
         checkpoints = sum(1 for c in keys if c in target)
 
         if checkpoints:
-            achados.append((checkpoints,r))
+            matches_found.append((checkpoints,r))
 
-    achados.sort(key=lambda x: -x[0])
+    matches_found.sort(key=lambda x: -x[0])
 
-    return [r for _,r in achados[:limit]]
+    return [r for _,r in matches_found[:limit]]
 
 
 def tool_query_tasks_recent(term=""):
 
-    encontrados = search(term)
+    found = search(term)
 
-    if not encontrados:
+    if not found:
         return {
             "success": True,
             "tarefas": [],
@@ -144,6 +139,6 @@ def tool_query_tasks_recent(term=""):
                 "resumo": r.get("resumo",""),
                 "arquivos": r.get("arquivos",[]),
             }
-            for r in encontrados
+            for r in found
         ],
     }

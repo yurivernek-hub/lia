@@ -1,11 +1,8 @@
-"""
-Confirmação por voz ou botão (a regra de sempre: só comando com sudo).
+"""Voice or button confirmation for sudo commands.
 
-Fica separada do fluxo de ferramentas porque dois caminhos usam a mesma
-pergunta: a tarefa em primeiro plano (fluxo_ferramentas) e a tarefa em
-segundo plano, cujo pedido espera na fila de mensagens até o momento
-certo (tarefas_bg). Quem chama garante que é a thread principal: só ela
-fala e escuta.
+Foreground tasks and background tasks share the same question. Background requests wait in
+the message queue until an appropriate moment. The caller ensures that only the main
+thread speaks and listens.
 """
 
 import os
@@ -31,10 +28,7 @@ def _transcribe_confirmation(file):
 
 
 class VoiceConfirmer(Confirmer):
-    """
-    Pergunta em voz alta e espera a decisão por VOZ ou pelo BOTÃO da
-    interface (mesma lógica de sempre).
-    """
+    """Ask aloud and wait for a voice response or an interface button."""
 
     def __init__(self,voice,mic_stream,prefix=""):
 
@@ -73,7 +67,7 @@ class VoiceConfirmer(Confirmer):
                 self.mic_stream,
                 timeout_start=6.0,
                 silence_max=SILENCE_END_CONFIRMATION,
-                interromper=bus.has_decision
+                interrupt=bus.has_decision
             )
 
             decision_button = bus.get_decision()
@@ -97,23 +91,23 @@ class VoiceConfirmer(Confirmer):
         print(f"\n> (confirmação) {text_confirmation}\n")
 
         text_normalized = normalize_text(text_confirmation)
-        words_ditas = re.findall(r"[a-z']+",text_normalized)
+        words_spoken = re.findall(r"[a-z']+",text_normalized)
 
-        words_afirmativas = {
+        words_affirmative = {
             "yes","yeah","yep","yup","sure","confirm","confirmed",
             "proceed","affirmative","correct","okay","ok","approved",
             "go","do"
         }
 
-        words_negativas = {
+        words_negative = {
             "no","not","nope","don't","dont","cancel","stop","never",
             "negative","wait","abort","nevermind"
         }
 
         # "no, don't do it" contains "do", so any negation takes precedence.
-        autorizado = (
-            any(p in words_ditas for p in words_afirmativas)
-            and not any(p in words_ditas for p in words_negativas)
+        authorized = (
+            any(p in words_spoken for p in words_affirmative)
+            and not any(p in words_spoken for p in words_negative)
         )
 
-        return YES if autorizado else NOT
+        return YES if authorized else NOT

@@ -1,26 +1,17 @@
-"""
-Interface do Jarvis B: process separado que só escuta o socket do
-Jarvis e desenha. Se esta janela travar ou fechar, o Jarvis continua
-funcionando normalmente.
+"""Jarvis B interface. This separate process listens to the Jarvis socket and draws the UI.
+Jarvis keeps running if the window freezes or closes.
 
-Dois modos de apresentação, escolhidos por context:
-  - AMBIENTE (environment.qml): nos monitores cuja área de trabalho está
-    livre (sem aplicativos em cima), uma janela transparente logo acima
-    do papel de parede: estrutura cinza e estática no IDLE, que acorda
-    quando você chama o Jarvis.
-  - POP-UP (panel.qml): quando todos os monitores estão ocupados por
-    aplicativos (ou quando precisa de um clique, como a confirmação).
+Environment mode (environment.qml) displays a transparent window above the wallpaper on
+monitors with no apps covering the desktop. Its static gray idle scene wakes when Jarvis
+is called. Popup mode (panel.qml) appears when all monitors are occupied or an interaction
+such as confirmation needs a click. The KWin script (kwin_center.js) reports free monitors
+via org.jarvisb.ui on D-Bus.
 
-Quem informa quais monitores estão livres é o script do KWin
-(kwin_center.js), por D-Bus (org.jarvisb.ui).
-
-Uso (o jarvisb.py já abre isto sozinho, mas dá pra rodar à mão):
-    python jarvis_ui.py                    # Native Wayland (default)
-    python jarvis_ui.py --xcb              # force XWayland/X11
-    python jarvis_ui.py --environment-always  # treat ALL monitors as
-                                           # clear (testing / outside KDE)
-    python jarvis_ui.py --external-environment # the environment is the C++ background
-                                           # (background/); do not create its own
+jarvisb.py launches this automatically. Manual options:
+    python jarvis_ui.py                         # native Wayland by default
+    python jarvis_ui.py --xcb                   # force XWayland/X11
+    python jarvis_ui.py --environment-always    # treat all monitors as clear for testing or outside KDE
+    python jarvis_ui.py --external-environment  # use the C++ background instead of creating another environment
 """
 
 import json
@@ -55,13 +46,13 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 
 
 def finish_other_instances():
-    """Só pode haver uma interface: fecha as que já estiverem rodando."""
+    """Allow a single interface instance by closing any already running."""
 
-    meu_pid = os.getpid()
+    own_pid = os.getpid()
 
     for name in os.listdir("/proc"):
 
-        if not name.isdigit() or int(name) == meu_pid:
+        if not name.isdigit() or int(name) == own_pid:
             continue
 
         try:
@@ -91,17 +82,17 @@ def socket_path():
 
 @ClassInfo(**{"D-Bus Interface": "org.jarvisb.Ui"})
 class DBusService(QObject):
-    """Recebe do script do KWin o context (monitores livres/ocupados)."""
+    """Receive the free and occupied monitor context from the KWin script."""
 
-    context_recebido = Signal(str)
+    context_received = Signal(str)
 
     @Slot(str)
     def context(self,text):
-        self.context_recebido.emit(text)
+        self.context_received.emit(text)
 
 
 class Bridge(QObject):
-    """Liga o socket do Jarvis (e o D-Bus do KWin) ao QML."""
+    """Connect the Jarvis socket and KWin D-Bus to QML."""
 
     event = Signal(str)
     outputsFreeChanged = Signal()
@@ -115,7 +106,7 @@ class Bridge(QObject):
         self._environment_clickable = environment_clickable  # the C++ background receives clicks
         self.window = None  # panel window (for dragging)
         self._without_connection = 0
-        self._logs_restantes = 2
+        self._remaining_logs = 2
         self._buffer = b""
 
         self._free = []          # monitors with a clear desktop
@@ -221,7 +212,7 @@ class Bridge(QObject):
             self._socket.connectToServer(socket_path())
 
     def _print_log(self):
-        """Mostra o que o script do KWin registrou (diagnóstico)."""
+        """Show script diagnostics from the KWin log."""
 
         lines = log_script()
 
@@ -268,9 +259,9 @@ class Bridge(QObject):
 
             self.event.emit(line.decode("utf-8","replace"))
 
-            if b'"awakened"' in line and self._logs_restantes > 0:
+            if b'"awakened"' in line and self._remaining_logs > 0:
 
-                self._logs_restantes -= 1
+                self._remaining_logs -= 1
                 QTimer.singleShot(2500,self._print_log)
 
     def _disconnected(self):
@@ -300,32 +291,32 @@ class Bridge(QObject):
 
     @Slot(str)
     def sendText(self,text):
-        """Texto digitado no painel: o Jarvis trata como se fosse falado."""
+        """Treat text typed in the panel like spoken input."""
         self._send_json({"action": "text","text": text})
 
     @Slot()
     def moveWindow(self):
-        """Começa a arrastar a janela (o compositor faz o movimento)."""
+        """Start dragging the window and let the compositor move it."""
 
         if self.window is not None:
             self.window.startSystemMove()
 
 
 def register_dbus(bridge):
-    """Expõe org.jarvisb.ui no D-Bus pro script do KWin avisar o context."""
+    """Expose org.jarvisb.ui on D-Bus for KWin context updates."""
 
-    barramento = QDBusConnection.sessionBus()
+    event_bus = QDBusConnection.sessionBus()
 
-    if not barramento.isConnected():
+    if not event_bus.isConnected():
 
         print("[interface] D-Bus indisponível: só pop-up.",flush=True)
 
         return None
 
-    servico = DBusService()
-    servico.context_recebido.connect(bridge.processContext)
+    service = DBusService()
+    service.context_received.connect(bridge.processContext)
 
-    if not barramento.registerService("org.jarvisb.ui"):
+    if not event_bus.registerService("org.jarvisb.ui"):
 
         print(
             "[interface] não consegui registrar org.jarvisb.ui "
@@ -335,13 +326,13 @@ def register_dbus(bridge):
 
         return None
 
-    barramento.registerObject(
+    event_bus.registerObject(
         "/ui",
-        servico,
+        service,
         QDBusConnection.RegisterOption.ExportAllSlots
     )
 
-    return servico
+    return service
 
 
 def main():
@@ -368,7 +359,7 @@ def main():
         environment_clickable=external or (gnome and "--gnome-background" in sys.argv)
     )
     if gnome:
-        bridge._logs_restantes = 0
+        bridge._remaining_logs = 0
 
     if "--environment-always" in sys.argv:
 
@@ -378,13 +369,13 @@ def main():
     if not gnome:
         # The D-Bus service must exist BEFORE the KWin script loads
         # (it sends the context as soon as it starts).
-        servico_dbus = register_dbus(bridge)  # noqa: F841 (keep reference)
+        dbus_service = register_dbus(bridge)  # noqa: F841 (keep reference)
 
         try:
 
             rule_ok = ensure_rule()
 
-            script_ok,detalhe = load_script(
+            script_ok,detail = load_script(
                 os.path.join(FOLDER,"kwin_center.js")
             )
 
@@ -392,37 +383,37 @@ def main():
                 f"[interface] regra do KWin: "
                 f"{'ok' if rule_ok else 'não aplicada'} | "
                 f"script: "
-                f"{'ok' if script_ok else 'NÃO carregou (' + detalhe + ')'}",
+                f"{'ok' if script_ok else 'NÃO carregou (' + detail + ')'}",
                 flush=True
             )
 
         except Exception as e:
             print(f"[!] Não consegui configurar o KWin: {e}")
 
-    motor = QQmlApplicationEngine()
+    engine = QQmlApplicationEngine()
 
-    context = motor.rootContext()
+    context = engine.rootContext()
     context.setContextProperty("bridge",bridge)
     context.setContextProperty("geoX",screen.x())
     context.setContextProperty("geoY",screen.y())
     context.setContextProperty("geoW",screen.width())
     context.setContextProperty("geoH",screen.height())
 
-    motor.load(QUrl.fromLocalFile(os.path.join(FOLDER,"panel.qml")))
+    engine.load(QUrl.fromLocalFile(os.path.join(FOLDER,"panel.qml")))
 
-    if not motor.rootObjects():
+    if not engine.rootObjects():
         sys.exit(1)
 
-    bridge.window = motor.rootObjects()[0]
+    bridge.window = engine.rootObjects()[0]
 
     # Windowed environment mode (fallback): only when there is NO C++ background.
     if gnome:
         from gnome_desktop import GnomeDesktop
 
         image = sys.argv[sys.argv.index("--gnome-image") + 1] if "--gnome-image" in sys.argv else ""
-        desktop = GnomeDesktop(app, motor, bridge, background="--gnome-background" in sys.argv, image=image)
+        desktop = GnomeDesktop(app, engine, bridge, background="--gnome-background" in sys.argv, image=image)
     elif not external:
-        motor.load(QUrl.fromLocalFile(os.path.join(FOLDER,"environment.qml")))
+        engine.load(QUrl.fromLocalFile(os.path.join(FOLDER,"environment.qml")))
 
     sys.exit(app.exec())
 
