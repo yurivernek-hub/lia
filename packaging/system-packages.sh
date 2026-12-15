@@ -14,13 +14,13 @@ lia_package_family() {
 lia_system_packages() {
     if [[ "${2:-kde}" == gnome ]]; then
         case "$1" in
-            arch) printf '%s\n' gcc make pkgconf curl ca-certificates portaudio alsa-utils ;;
+            arch) printf '%s\n' gcc make pkgconf curl ca-certificates portaudio alsa-utils xcb-util-cursor ;;
             fedora)
-                printf '%s\n' gcc make pkgconf-pkg-config ca-certificates portaudio-devel alsa-utils
+                printf '%s\n' gcc make pkgconf-pkg-config ca-certificates portaudio-devel alsa-utils xcb-util-cursor
                 if ! command -v curl >/dev/null; then printf '%s\n' curl; fi
                 ;;
             debian|ubuntu)
-                printf '%s\n' build-essential pkg-config curl ca-certificates portaudio19-dev alsa-utils
+                printf '%s\n' build-essential pkg-config curl ca-certificates portaudio19-dev alsa-utils libxcb-cursor0
                 ;;
             *) return 1 ;;
         esac

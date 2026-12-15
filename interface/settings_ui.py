@@ -11,8 +11,8 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-# Prefer the native Wayland plugin in Wayland sessions. Qt otherwise may
-# choose XCB, whose cursor library is absent from older Ubuntu releases.
+# Prefer native Wayland when available; otherwise Qt uses its XCB plugin for
+# X11. The installer provides libxcb-cursor, required by Qt 6.5+ on X11.
 if os.environ.get("WAYLAND_DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "wayland")
 
