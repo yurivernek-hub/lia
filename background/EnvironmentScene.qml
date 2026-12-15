@@ -26,6 +26,9 @@ Item {
     property string textUser: ""
     property string textResponse: ""
     property string descriptionCommand: ""
+    // Once a turn sleeps, late speech/card callbacks must not reopen the scene.
+    // The next explicit wake starts a fresh interaction.
+    property bool sleepingLocked: false
 
     // Widget stack for this session (the last one is the main card).
     property int idxText: -1        // text card for the current interaction
@@ -207,10 +210,17 @@ Item {
 
     function handle(m) {
         if (m.accent_color) accentName = m.accent_color
+        if (sleepingLocked) {
+            if (m.event !== "state" || m.state !== "awakened") return
+            sleepingLocked = false
+        }
         if (m.event === "state") {
             state = m.state
             if (state === "sleeping") {
+                sleepingLocked = true
+                active = false
                 undo.restart()
+                return
             } else {
                 undo.stop()
                 clear.stop()
@@ -269,12 +279,12 @@ Item {
     // After sleeping for a while, return to IDLE and clear everything.
     Timer {
         id: undo
-        interval: 2500
+        interval: 1200
         onTriggered: { scene.active = false; clear.start() }
     }
     Timer {
         id: clear
-        interval: 1000
+        interval: 800
         onTriggered: {
             scene.textUser = ""
             scene.textResponse = ""

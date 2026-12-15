@@ -3,7 +3,14 @@
 # The other modules (config, llm, speech, microphone, etc.) are imported
 # from here.
 
-import config  # must come first (environment variables and warnings)
+from desktop_lifecycle import acquire_core_lock, notify_service
+
+try:
+    _core_lock = acquire_core_lock()
+except (OSError, RuntimeError) as error:
+    raise SystemExit(str(error))
+
+import config  # configure runtime before loading audio and model libraries
 
 import os
 import sys
@@ -330,6 +337,7 @@ try:
             oww_model.reset()
 
             voice.state = "ocioso"
+            notify_service("READY=1\nSTATUS=Listening for Hey, Lia")
 
             wake_word_detected = False
             highest_score = 0.0
@@ -415,6 +423,7 @@ try:
             conversation_mode = False
             continue
 
+        notify_service("STATUS=In conversation")
         print(f"\n> {command_text}\n")
 
         voice.state = "turno"
@@ -522,10 +531,6 @@ try:
 except KeyboardInterrupt:
 
     print("\n\nEncerrando Jarvis B...")
-
-except Exception as e:
-
-    print(f"\n[!] Erro capturado: {e}")
 
 finally:
 

@@ -55,7 +55,9 @@ Start LIA from the same Wayland desktop session:
 bash run.sh
 ```
 
-On first launch, LIA prompts for a Groq API key and stores it in `~/.config/jarvisb/env` with owner-only permissions. You can also set `GROQ_API_KEY` in the environment. Create a key at [console.groq.com/keys](https://console.groq.com/keys).
+The first installation opens **LIA Settings → Startup** once when run in a graphical session and prompts for the required API key. Return to settings using **LIA Settings** in the application menu. Open **LiaSense** from the same menu to start the assistant. You can also run `bash run.sh` or `bash run.sh --settings` in the project folder. If LIA is set to start at sign-in but has no key, it opens the key prompt instead of failing silently.
+
+In **Startup**, use **Configure API key** to add or verify your [Groq API key](https://console.groq.com/keys). LIA stores it in `~/.config/jarvisb/env` with owner-only permissions. You can also provide `GROQ_API_KEY` in the user service manager environment. **Start LIA**, **Stop LIA**, and **View logs** control the user service. **Start LIA when I sign in** applies to future graphical logins and defaults to off on new installations. The installer preserves sign-in startup when it recognizes an enabled legacy Jarvis B entry.
 
 After updating the repository, rerun `bash install.sh` to refresh dependencies and rebuild desktop components. If system packages are already installed, use `bash install.sh --skip-system`.
 

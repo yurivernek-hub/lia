@@ -1,8 +1,11 @@
 import os
 import sys
 import getpass
+import tempfile
 
-from config import FILE_KEY_GROQ
+from user_settings import PRIVATE_DIR
+
+FILE_KEY_GROQ = str(PRIVATE_DIR / "env")
 
 
 def _read_key_of_file(path,variable="GROQ_API_KEY"):
@@ -75,16 +78,22 @@ def _save_key_in_file(path,key,variable="GROQ_API_KEY"):
 
     other_lines.append(f'{variable}="{key}"')
 
-    # Create it with permission 600 from the outset (there is never a window when the
-    # file is readable by other users).
-    fd = os.open(
-        path,
-        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-        0o600
-    )
+    # Publish the complete file atomically with owner-only permissions.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                     dir=os.path.dirname(path), delete=False) as f:
+        try:
+            f.write("\n".join(other_lines) + "\n")
+            f.flush()
+            os.replace(f.name, path)
+        finally:
+            if os.path.exists(f.name):
+                os.unlink(f.name)
 
-    with os.fdopen(fd,"w",encoding="utf-8") as f:
-        f.write("\n".join(other_lines) + "\n")
+
+def save_groq_key(key):
+    if not key or not key.isascii() or not all(c.isalnum() or c in "_-" for c in key):
+        raise ValueError("Enter a valid Groq API key.")
+    _save_key_in_file(FILE_KEY_GROQ, key)
 
 
 def load_key_optional(variable):
@@ -139,3 +148,28 @@ def load_key_groq():
             print(f"[!] Não consegui salvar a chave: {e}")
 
     return key
+
+
+def _check_key():
+    from groq import APIError, AuthenticationError, Groq
+    from config import GROQ_MODEL
+
+    key = sys.stdin.read().strip()
+    if not key:
+        print("Enter a Groq API key.")
+        return 1
+    try:
+        with Groq(api_key=key, timeout=8, max_retries=0) as client:
+            client.models.retrieve(GROQ_MODEL)
+    except AuthenticationError:
+        print("Groq rejected this key. Check that it was copied correctly.")
+        return 1
+    except APIError:
+        print("Could not verify access to LIA's model. Check your connection and try again.")
+        return 1
+    print("Groq key verified.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_check_key() if sys.argv[1:] == ["--check"] else 2)

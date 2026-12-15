@@ -411,7 +411,9 @@ def _speak_blocks(voice, blocks):
             if voice.wait_end() is False:
                 return False
 
-    return voice.wait_end() is not False
+    # Leave a short playback drain margin before the UI transitions to sleep.
+    # This covers audio still buffered by ALSA after the voice queue is done.
+    return voice.wait_end(margin=1.0) is not False
 
 
 def execute_routine_morning(voice):

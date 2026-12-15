@@ -9,4 +9,4 @@ if [[ "${1:-}" == "--settings" ]]; then
     shift
     exec .venv/bin/python interface/settings_ui.py "$@"
 fi
-exec .venv/bin/python -u jarvisb.py "$@"
+exec .venv/bin/python interface/settings_ui.py --launch "$@"

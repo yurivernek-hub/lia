@@ -1,5 +1,6 @@
 """Desktop settings panel for Lia."""
 import sys
+import os
 import math
 import json
 import shutil
@@ -14,13 +15,18 @@ from user_settings import initialize_settings, save_settings, TONES, ACCENT_COLO
 from personal_memory import records, memory_lock, write_records, SECRET
 import oauth_connections as oauth
 
-from PySide6.QtCore import Qt, QElapsedTimer, QRectF, QTimer, QProcess, QLocale
+from PySide6.QtCore import Qt, QElapsedTimer, QRectF, QTimer, QProcess, QLocale, QLockFile, QThread
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QListWidget, QInputDialog, QFileDialog, QDialog, QPushButton, QScrollArea, QSlider,
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
+
+
+import desktop_lifecycle as lifecycle
+from interface.startup_ui import KeyDialog, has_key, launch_from_menu, show_logs
 
 
 class ReactorLogo(QWidget):
@@ -119,7 +125,7 @@ class SettingsWindow(QMainWindow):
         side.addWidget(self.label("PERSONALIZATION", "eyebrow"))
         self.pages = QStackedWidget()
         self.nav = QButtonGroup(self)
-        for index, title in enumerate(["Identity", "Personality", "Memory", "Appearance", "Connections"]):
+        for index, title in enumerate(["Identity", "Personality", "Memory", "Appearance", "Connections", "Startup"]):
             button = QPushButton(title)
             button.setCheckable(True)
             button.setObjectName("nav")
@@ -159,6 +165,7 @@ class SettingsWindow(QMainWindow):
         self.oauth_timer = QTimer(self, interval=150)
         self.oauth_timer.timeout.connect(self.oauth_complete)
         self.connections()
+        self.startup()
         self.load_saved()
         self.update_preview()
 
@@ -571,6 +578,93 @@ class SettingsWindow(QMainWindow):
         except (ValueError, UnicodeError):
             self.status.setText("The calendar returned an invalid response.")
 
+    def startup(self):
+        col = self.page("Startup", "Start or stop LIA and choose what happens when you sign in.")
+        runtime = self.card(col, "LIA status")
+        self.runtime_state = self.label("Checking status…", "heading")
+        self.runtime_detail = self.label("", "muted")
+        runtime.addWidget(self.runtime_state)
+        runtime.addWidget(self.runtime_detail)
+        controls = QHBoxLayout()
+        self.start_button = QPushButton("Start LIA")
+        self.stop_button = QPushButton("Stop LIA")
+        logs_button = QPushButton("View logs")
+        self.start_button.clicked.connect(self.start_lia)
+        self.stop_button.clicked.connect(lambda: self.run_lifecycle(lifecycle.stop))
+        logs_button.clicked.connect(lambda: self.run_lifecycle(lambda: show_logs(self)))
+        for button in (self.start_button, self.stop_button, logs_button):
+            controls.addWidget(button)
+        controls.addStretch()
+        runtime.addLayout(controls)
+
+        login = self.card(col, "Sign-in")
+        self.start_on_login = QCheckBox("Start LIA when I sign in")
+        self.start_on_login.setChecked(lifecycle.autostart_enabled())
+        self.start_on_login.toggled.connect(self.change_autostart)
+        login.addWidget(self.start_on_login)
+        login.addWidget(self.label("This applies the next time you sign in.", "muted"))
+
+        account = self.card(col, "Groq API key")
+        self.key_status = self.label("", "muted")
+        account.addWidget(self.key_status)
+        key_button = QPushButton("Configure API key")
+        key_button.clicked.connect(self.configure_key)
+        account.addWidget(key_button)
+        col.addStretch()
+        self.update_key_status()
+        self.refresh_startup()
+        self.startup_timer = QTimer(self, interval=1200)
+        self.startup_timer.timeout.connect(self.refresh_startup)
+
+        def page_changed(index):
+            if index == 5:
+                self.refresh_startup()
+                self.startup_timer.start()
+            else:
+                self.startup_timer.stop()
+
+        self.pages.currentChanged.connect(page_changed)
+
+    def run_lifecycle(self, action):
+        try:
+            action()
+        except (OSError, RuntimeError, ValueError) as error:
+            QMessageBox.warning(self, "LIA startup", str(error))
+        self.refresh_startup()
+
+    def update_key_status(self):
+        self.key_status.setText("A key is configured." if has_key() else "Add your API key before starting LIA.")
+
+    def configure_key(self):
+        dialog = KeyDialog(self)
+        accepted = bool(dialog.exec())
+        dialog.deleteLater()
+        self.update_key_status()
+        if accepted:
+            self.status.setText("Key saved. LIA will use it the next time it starts.")
+        return accepted
+
+    def start_lia(self):
+        if has_key() or self.configure_key():
+            self.run_lifecycle(lifecycle.start)
+
+    def change_autostart(self, enabled):
+        self.run_lifecycle(lambda: lifecycle.set_autostart(enabled))
+        self.start_on_login.blockSignals(True)
+        self.start_on_login.setChecked(lifecycle.autostart_enabled())
+        self.start_on_login.blockSignals(False)
+
+    def refresh_startup(self):
+        try:
+            state, detail, _ = lifecycle.status()
+        except (OSError, RuntimeError):
+            state, detail = "Unavailable", "Could not reach the user service manager."
+        self.runtime_state.setText(state)
+        self.runtime_detail.setText(detail)
+        self.start_button.setText("Try again" if state == "Error" else "Start LIA")
+        self.start_button.setEnabled(state in {"Stopped", "Error"})
+        self.stop_button.setEnabled(state in {"Starting", "Listening", "Running"})
+
     def load_saved(self):
         try:
             settings = initialize_settings()
@@ -652,14 +746,66 @@ QScrollBar:vertical { background: #10151f; width: 8px; }
 QScrollBar::handle:vertical { background: #34455b; min-height: 30px; border-radius: 4px; }
 """
 
-if __name__ == "__main__":
+def _show_existing(socket_path):
+    client = QLocalSocket()
+    for _ in range(12):
+        client.connectToServer(socket_path)
+        if client.waitForConnected(125):
+            client.disconnectFromServer()
+            return True
+        QThread.msleep(50)
+    return False
+
+
+def main():
     QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
     app = QApplication(sys.argv)
-    app.setApplicationName("lia-settings-preview")
+    app.setApplicationName("lia-settings")
+    app.setDesktopFileName("lia-settings")
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
+    if "--launch" in sys.argv:
+        return launch_from_menu()
+
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache") / "lia"
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = str(runtime / "settings.sock")
+    lock = QLockFile(str(runtime / "settings.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        return 0 if _show_existing(name) else 1
+
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    QLocalServer.removeServer(name)
+    if not server.listen(name):
+        print("Could not open the LIA Settings socket.", file=sys.stderr)
+        return 1
     window = SettingsWindow()
+
+    def activate():
+        while server.hasPendingConnections():
+            connection = server.nextPendingConnection()
+            connection.deleteLater()
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        if window.windowHandle():
+            window.windowHandle().requestActivate()
+
+    server.newConnection.connect(activate)
     if "--connections" in sys.argv:
         window.nav.button(4).click()
+    elif "--startup" in sys.argv:
+        window.nav.button(5).click()
     window.show()
-    sys.exit(app.exec())
+    if "--startup" in sys.argv and not has_key():
+        # First-run setup opens the settings panel and immediately explains
+        # the required Groq key, so the assistant is not left unusable silently.
+        QTimer.singleShot(0, window.configure_key)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

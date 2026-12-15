@@ -53,7 +53,7 @@ if ! "$skip_system"; then
     lia_install_system_packages "$family" "$desktop"
 fi
 
-commands=(curl pkg-config aplay)
+commands=(curl pkg-config aplay systemctl)
 if [[ "$desktop" == kde ]]; then
     commands+=(cmake c++)
 else
@@ -104,5 +104,6 @@ else
     cmake --build background/build --parallel 2
 fi
 
-printf '\nLIA is ready. Run ./run.sh from this directory in your Wayland session.\n'
-printf 'To open the settings panel directly, run ./run.sh --settings.\n'
+printf 'Registering LIA and the desktop shortcuts…\n'
+.venv/bin/python desktop_lifecycle.py install
+printf '\nLIA is ready. Open LiaSense or LIA Settings from the application menu.\n'
