@@ -8,4 +8,5 @@ onnxruntime==1.28.0
 openwakeword==0.6.0
 piper-tts==1.6.0
 PyAudio==0.2.14
-PySide6==6.11.2
+# 6.11.2 requires glibc 2.34; 6.9.3 supports manylinux_2_28 for older Ubuntu.
+PySide6==6.9.3
