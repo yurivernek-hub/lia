@@ -11,6 +11,11 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Prefer the native Wayland plugin in Wayland sessions. Qt otherwise may
+# choose XCB, whose cursor library is absent from older Ubuntu releases.
+if os.environ.get("WAYLAND_DISPLAY"):
+    os.environ.setdefault("QT_QPA_PLATFORM", "wayland")
+
 from user_settings import initialize_settings, save_settings, TONES, ACCENT_COLORS
 from personal_memory import records, memory_lock, write_records, SECRET
 import oauth_connections as oauth
