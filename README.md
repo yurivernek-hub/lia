@@ -31,11 +31,11 @@ LIA currently requires an internet connection and a Groq API key for its languag
 ## Requirements
 
 - 64-bit x86 (`x86_64`) Linux
-- Wayland session with **KDE Plasma 6** or **GNOME Shell 49–51**
+- A graphical Linux desktop. The full desktop background is supported on **KDE Plasma 6** and **GNOME Shell 49–51** under Wayland; older GNOME versions and X11 use the floating pop-up interface
 - Microphone, speakers, and an internet connection
 - A Groq API key
 
-The installer has package lists for Arch Linux, Fedora, Debian 13, and Ubuntu 26.04. Other distributions may work, but their system dependencies must be installed manually. KDE Plasma is the established desktop integration; GNOME support is available through its desktop extension.
+The installer has package lists for Arch Linux, Fedora, Debian 13, and Ubuntu 26.04. Other distributions may work, but their system dependencies must be installed manually. The basic installation and pop-up response were also verified on Ubuntu 20.04 GNOME under X11; not every feature was tested on that older system. KDE Plasma is the established desktop integration; GNOME's animated desktop integration requires a supported GNOME version.
 
 ## Installation
 
@@ -49,7 +49,7 @@ bash install.sh
 
 The installer installs system dependencies, creates a Python 3.11 virtual environment, installs the packages in [`requirements.txt`](requirements.txt), downloads the wake-word and Piper voice assets, and prepares the desktop integration. KDE builds the Qt background; GNOME installs the LIA Desktop extension. The initial setup downloads several hundred megabytes and may ask for your password to install system packages.
 
-Start LIA from the same Wayland desktop session:
+Start LIA from the same graphical desktop session:
 
 ```bash
 bash run.sh
