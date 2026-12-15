@@ -68,7 +68,14 @@ lia_install_system_packages() {
             sudo dnf install "${packages[@]}"
             ;;
         debian|ubuntu)
-            sudo apt-get update && sudo apt-get install "${packages[@]}"
+            # APT returns failure if any configured source is broken, even
+            # when the distribution's own indexes updated successfully. Do
+            # not let unrelated PPAs block LIA; apt-get install below still
+            # validates package signatures and reports missing packages.
+            if ! sudo apt-get update; then
+                printf '[!] Some APT sources failed to update. Continuing with available package indexes; required packages must still be available and verified.\n' >&2
+            fi
+            sudo apt-get install "${packages[@]}"
             ;;
         *) return 1 ;;
     esac
