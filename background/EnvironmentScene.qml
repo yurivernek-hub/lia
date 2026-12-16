@@ -824,7 +824,7 @@ Item {
 
                             Text {
                                 anchors.right: parent.right
-                                text: "Feels like " + scene.fmt(w.d.sensacao, "°")
+                                text: "Feels like " + scene.fmt(w.d.feels_like, "°")
                                 font.pixelSize: 14
                                 color: "#cfe3f5"
                             }
@@ -843,9 +843,9 @@ Item {
 
                         Repeater {
                             model: [
-                                { r: "Humidity", v: scene.fmt(w.d.umidade, "%"), p: w.d.umidade },
+                                { r: "Humidity", v: scene.fmt(w.d.humidity, "%"), p: w.d.humidity },
                                 { r: "Rain",     v: scene.fmt(w.d.rain, "%"),   p: w.d.rain },
-                                { r: "Wind",     v: scene.fmt(w.d.vento, " km/h"), p: w.d.vento == null ? 0 : w.d.vento * 2 }
+                                { r: "Wind",     v: scene.fmt(w.d.wind, " km/h"), p: w.d.wind == null ? 0 : w.d.wind * 2 }
                             ]
 
                             Rectangle {
