@@ -703,10 +703,10 @@ GROQ_TOOL_DEFINITIONS = [
         "name": "mostrar_noticias",
         "description": (
             "Shows a NEWS CARD on the user's screen with the main "
-            "headlines (about a topic, or the top stories if no topic is "
-            "given) and returns them. Use it when the user asks for the "
-            "news or headlines. Speak a short summary of the top one or "
-            "two, not every headline."
+            "headlines about the requested topic and returns them. When "
+            "the user names a subject, pass it as topic; use an empty "
+            "topic only when they ask for general top stories. Speak a "
+            "short summary of the top one or two, not every headline."
         ),
         "parameters": {
             "type": "object",

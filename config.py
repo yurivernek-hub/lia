@@ -141,10 +141,8 @@ OPEN_BACKGROUND_TOGETHER = True
 BACKGROUND_IMAGE = ""
 ARGS_INTERFACE = []
 
-# Web search (the web_search tool) uses Groq’s
-# "compound" system, which searches the web autonomously. It uses the same
-# GROQ_API_KEY and is free within the account limits. "compound-mini"
-# is faster; "groq/compound" runs multiple searches per question.
+# Web search uses Tavily Search API. Set TAVILY_API_KEY in the private
+# ~/.config/jarvisb/env file or the user service environment.
 # Weather and news widgets. CITY_DEFAULT is used when you ask about the
 # weather without naming a city. NEWS_REGION can be "pt-BR" or "en-US" (the
 # headlines appear in that region’s language; Jarvis summarizes them in English).

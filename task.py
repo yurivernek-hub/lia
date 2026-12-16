@@ -90,6 +90,8 @@ the final answer.
   now. Do not report it and ask the user to adjust it.
 - If the user asked to see results, say the key values (for example the
   lowest and highest reading), not just that the script ran.
+- After using pesquisar_web, answer once from its result. Do not give an
+  initial summary and then repeat it in different words.
 - Your final message is spoken aloud: 2 to 4 short sentences of plain
   spoken English, no markdown. Do not start it with the user's name or
   title. Never read code, long paths or raw output
@@ -116,6 +118,23 @@ class ResultTask:
     search: dict = None       # latest successful web search (sources)
     error: str = ""              # short message for the interface (error state)
     files: list = field(default_factory=list)   # changed files (task memory)
+
+
+def _news_topic_from_request(request):
+    """Extract a named subject when the model leaves a news tool's topic blank."""
+
+    words = re.findall(
+        r"[A-Za-zÀ-ÖØ-öø-ÿ0-9][A-Za-zÀ-ÖØ-öø-ÿ0-9'’-]*",
+        request or ""
+    )
+    generic = {
+        "a", "about", "and", "are", "current", "for", "from", "give",
+        "headlines", "in", "is", "latest", "me", "news", "of", "on", "please",
+        "search", "show", "stories", "the", "today", "today's", "top",
+        "updates", "what", "what's", "were", "with", "would", "you",
+    }
+    topic = " ".join(word for word in words if word.lower() not in generic)
+    return topic.strip()
 
 
 class Task:
@@ -436,6 +455,19 @@ class Task:
                     generate_response_tool("mostrar_clima", self._last[1])
                 )
 
+            # Tavily already returns a short answer with the search results.
+            # Use it directly instead of asking the model to restate it.
+            if (
+                len(analyzed) == 1
+                and analyzed[0][0].function.name == "pesquisar_web"
+                and self._last
+                and self._last[0] == "pesquisar_web"
+                and self._last[1].get("success")
+                and self._last[1].get("response")
+            ):
+                print("[⚡ Tavily answer ready; skipping follow-up model call.]")
+                return self._finish("concluida", self._last[1]["response"])
+
             self._state("thinking")
 
     # ------------------------------------------------------------------
@@ -522,6 +554,12 @@ class Task:
                 "success": False,
                 "error": "Skipped: the user stopped the task."
             },"usuario"
+
+        if (
+            name == "mostrar_noticias"
+            and not (args.get("topic") or "").strip()
+        ):
+            args["topic"] = _news_topic_from_request(self.request)
 
         function = AVAILABLE_FUNCTIONS.get(name)
 
