@@ -432,6 +432,7 @@ class Task:
             ):
                 print("[⚡ Forecast widget ready; skipping follow-up model call.]")
                 return self._finish(
+                    "concluida",
                     generate_response_tool("mostrar_clima", self._last[1])
                 )
 
