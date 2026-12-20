@@ -18,6 +18,7 @@
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -108,12 +109,10 @@ int main(int argc, char *argv[])
     }
 
     QHash<QScreen *, QQuickWindow *> janelas;
-    QScreen *telaHdmi = nullptr;
+    QScreen *telaSelecionada = nullptr;
 
     auto create = [&](QScreen *screen) {
-        if (telaHdmi || !screen->name().startsWith(QStringLiteral("HDMI"), Qt::CaseInsensitive)) {
-            return;
-        }
+        if (!screen || janelas.contains(screen)) return;
 
         QVariantMap propriedades;
         propriedades.insert(QStringLiteral("output"), screen->name());
@@ -152,24 +151,37 @@ int main(int argc, char *argv[])
 
         window->show();
         janelas.insert(screen, window);
-        telaHdmi = screen;
+        telaSelecionada = screen;
     };
 
-    const QList<QScreen *> telas = QGuiApplication::screens();
-    for (QScreen *screen : telas) {
-        create(screen);
-    }
-
-    QObject::connect(&app, &QGuiApplication::screenAdded, &app, create);
-    QObject::connect(&app, &QGuiApplication::screenRemoved, &app, [&](QScreen *screen) {
-        delete janelas.take(screen);
-        if (telaHdmi == screen) {
-            telaHdmi = nullptr;
-            for (QScreen *disponivel : QGuiApplication::screens()) {
-                create(disponivel);
-                if (telaHdmi) break;
+    auto reconcile = [&]() {
+        const QList<QScreen *> screens = QGuiApplication::screens();
+        QScreen *target = nullptr;
+        for (QScreen *screen : screens) {
+            if (screen->name().startsWith(QStringLiteral("HDMI"), Qt::CaseInsensitive)) {
+                target = screen;
+                break;
             }
         }
+        if (!target) target = QGuiApplication::primaryScreen();
+        if (!target || target == telaSelecionada) return;
+
+        const auto existing = janelas.keys();
+        for (QScreen *screen : existing) {
+            if (screen != target) delete janelas.take(screen);
+        }
+        telaSelecionada = nullptr;
+        create(target);
+    };
+
+    reconcile();
+    QObject::connect(&app, &QGuiApplication::screenAdded, &app, [&]() {
+        QTimer::singleShot(0, &app, reconcile);
+    });
+    QObject::connect(&app, &QGuiApplication::screenRemoved, &app, [&](QScreen *screen) {
+        delete janelas.take(screen);
+        if (telaSelecionada == screen) telaSelecionada = nullptr;
+        QTimer::singleShot(0, &app, reconcile);
     });
 
     return app.exec();

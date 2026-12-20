@@ -140,9 +140,22 @@ class Bridge(QObject):
 
     def setFree(self,names):
 
-        # The ambient scene is only available on HDMI. A free laptop
-        # display cannot replace the pop-up when the HDMI display is busy.
-        names = sorted(name for name in names if name.upper().startswith("HDMI"))
+        if self._environment_clickable:
+            # The native background uses HDMI when present and the primary
+            # screen otherwise. Match that choice so an integrated display
+            # can suppress the popup when the background is available there.
+            screens = QGuiApplication.screens()
+            target = next((screen.name() for screen in screens
+                           if screen.name().upper().startswith("HDMI")), None)
+            if target is None:
+                primary = QGuiApplication.primaryScreen()
+                target = primary.name() if primary is not None else None
+            names = [name for name in names if name == target]
+        else:
+            # The windowed fallback environment is restricted to HDMI.
+            names = [name for name in names if name.upper().startswith("HDMI")]
+
+        names = sorted(names)
 
         if names == self._free:
             return

@@ -123,6 +123,20 @@ Window {
         function onEvent(text) { window.handle(JSON.parse(text)) }
     }
 
+    // The first KWin monitor context may arrive after the startup briefing
+    // has already opened the popup. Hide it as soon as the desktop scene is
+    // confirmed available on its output.
+    Connections {
+        target: bridge
+        function onPopupAllowedChanged() {
+            if (bridge.popupAllowed) return
+            esconder.stop()
+            close.stop()
+            panel.open = false
+            window.visible = false
+        }
+    }
+
     // Disappear automatically a few seconds after going back to sleep (unless
     // you are typing).
     Timer {
