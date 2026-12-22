@@ -96,6 +96,12 @@ def save_groq_key(key):
     _save_key_in_file(FILE_KEY_GROQ, key)
 
 
+def save_tavily_key(key):
+    if not key or not key.isascii() or not all(c.isalnum() or c in "_-" for c in key):
+        raise ValueError("Enter a valid Tavily API key.")
+    _save_key_in_file(FILE_KEY_GROQ, key, "TAVILY_API_KEY")
+
+
 def load_key_optional(variable):
     """Look up an optional key such as TAVILY_API_KEY in the environment or configuration
     file without prompting.

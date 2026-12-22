@@ -10,6 +10,16 @@ from groq_key import load_key_optional
 
 TAVILY_URL = "https://api.tavily.com/search"
 SEARCH_DEPTH = "ultra-fast"
+NEWS_SEARCH_DEPTH = "fast"
+_NEWS_SOURCES = [
+    "nvidia.com", "reuters.com", "apnews.com", "bloomberg.com",
+    "cnbc.com", "bbc.com", "theguardian.com", "nytimes.com", "ft.com",
+    "theverge.com", "techcrunch.com", "tomshardware.com", "pcgamer.com",
+]
+_NEWS_QUERY = re.compile(
+    r"\b(news|headlines|breaking|recent developments|latest developments)\b",
+    re.IGNORECASE,
+)
 
 _TLDS = {
     "com","br","org","net","gov","edu","co","uk","io","app","info",
@@ -54,6 +64,30 @@ def _name_of_site(url):
     return _DISPLAY_NAMES.get(base, base.capitalize())
 
 
+def _search_parameters(query):
+    """Use a recency window for news requests while keeping factual lookup broad."""
+
+    payload = {
+        "query": query.strip(),
+        "search_depth": SEARCH_DEPTH,
+        "max_results": SEARCH_MAX_RESULTS,
+        "include_answer": "basic",
+        "include_raw_content": False,
+        "include_images": False,
+        "language": "en",
+    }
+
+    if _NEWS_QUERY.search(query):
+        payload["topic"] = "news"
+        payload["time_range"] = "week"
+        payload["filter_by_published_date"] = True
+        payload["search_depth"] = NEWS_SEARCH_DEPTH
+        payload["include_domains"] = _NEWS_SOURCES
+        payload["include_domains_mode"] = "restrict"
+
+    return payload
+
+
 def tool_search_web(query=""):
     if not query or not query.strip():
         return {"success": False, "error": "No query was provided."}
@@ -68,15 +102,7 @@ def tool_search_web(query=""):
             ),
         }
 
-    payload = {
-        "query": query.strip(),
-        "search_depth": SEARCH_DEPTH,
-        "max_results": SEARCH_MAX_RESULTS,
-        "include_answer": "basic",
-        "include_raw_content": False,
-        "include_images": False,
-        "language": "en",
-    }
+    payload = _search_parameters(query)
     timeout = SEARCH_TIMEOUT if SEARCH_TIMEOUT is not None else 12
 
     try:
@@ -110,6 +136,7 @@ def tool_search_web(query=""):
             "title": _clear_text(item.get("title", "")),
             "url": url,
             "site": site,
+            "published_date": item.get("published_date"),
         })
         if site and site not in names:
             names.append(site)

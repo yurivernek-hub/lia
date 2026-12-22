@@ -26,7 +26,7 @@ The project is written primarily in Python, with a Qt/C++ desktop background and
 | Desktop integration | KWin script or GNOME Shell extension | Positions the panel and integrates the desktop experience |
 | Local communication | UNIX socket and D-Bus | Sends events between the core and desktop interface |
 
-LIA currently requires an internet connection and a Groq API key for its language model, speech recognition, and web search. Wake-word detection and text-to-speech run locally after setup.
+LIA currently requires an internet connection, a Groq API key for its language model and speech recognition, and a Tavily API key for web search. Wake-word detection and text-to-speech run locally after setup.
 
 ## Requirements
 
@@ -57,7 +57,7 @@ bash run.sh
 
 The first installation opens **LIA Settings → Startup** once when run in a graphical session and prompts for the required API key. Return to settings using **LIA Settings** in the application menu. Open **LiaSense** from the same menu to start the assistant. You can also run `bash run.sh` or `bash run.sh --settings` in the project folder. If LIA is set to start at sign-in but has no key, it opens the key prompt instead of failing silently.
 
-In **Startup**, use **Configure API key** to add or verify your [Groq API key](https://console.groq.com/keys). LIA stores it in `~/.config/jarvisb/env` with owner-only permissions. Web search also needs a [Tavily API key](https://app.tavily.com/home) saved as `TAVILY_API_KEY` in that same file, or provided in the user service manager environment. You can also provide `GROQ_API_KEY` in the user service manager environment. **Start LIA**, **Stop LIA**, and **View logs** control the user service. **Start LIA when I sign in** applies to future graphical logins and defaults to off on new installations. The installer preserves sign-in startup when it recognizes an enabled legacy Jarvis B entry.
+In **Startup**, use **Configure API key** to add or verify your [Groq API key](https://console.groq.com/keys), and **Configure Tavily key** to save your [Tavily API key](https://app.tavily.com/home). Both keys are stored in `~/.config/jarvisb/env` with owner-only permissions. You can also provide `GROQ_API_KEY` and `TAVILY_API_KEY` in the user service manager environment. **Start LIA**, **Stop LIA**, and **View logs** control the user service. **Start LIA when I sign in** applies to future graphical logins and defaults to off on new installations. The installer preserves sign-in startup when it recognizes an enabled legacy Jarvis B entry.
 
 After updating the repository, rerun `bash install.sh` to refresh dependencies and rebuild desktop components. If system packages are already installed, use `bash install.sh --skip-system`.
 
@@ -91,7 +91,7 @@ Private application data is stored under `~/.config/jarvisb/`:
 | `settings.json` | User and assistant preferences |
 | `memories.json` | Personal memory records |
 | `profile.json` | Learned profile fields |
-| `env` | Groq API key, when entered in the app |
+| `env` | Groq and Tavily API keys, when entered in the app |
 | `oauth/` | Google and Microsoft client configuration and local authorization grants |
 
 The application imports legacy project-local memory and profile JSON files when the corresponding private files do not exist. It leaves those originals in place. LIA's default file workspace is `~/jarvisb_workspace`; file tools are restricted to that workspace and selected standard user folders.

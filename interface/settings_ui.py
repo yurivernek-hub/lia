@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 import desktop_lifecycle as lifecycle
 from interface.startup_ui import KeyDialog, has_key, launch_from_menu, show_logs
+from groq_key import load_key_optional, save_tavily_key
 
 
 class ReactorLogo(QWidget):
@@ -615,8 +616,16 @@ class SettingsWindow(QMainWindow):
         key_button = QPushButton("Configure API key")
         key_button.clicked.connect(self.configure_key)
         account.addWidget(key_button)
+
+        tavily = self.card(col, "Tavily search API key")
+        self.tavily_key_status = self.label("", "muted")
+        tavily.addWidget(self.tavily_key_status)
+        tavily_button = QPushButton("Configure Tavily key")
+        tavily_button.clicked.connect(self.configure_tavily_key)
+        tavily.addWidget(tavily_button)
         col.addStretch()
         self.update_key_status()
+        self.update_tavily_key_status()
         self.refresh_startup()
         self.startup_timer = QTimer(self, interval=1200)
         self.startup_timer.timeout.connect(self.refresh_startup)
@@ -648,6 +657,31 @@ class SettingsWindow(QMainWindow):
         if accepted:
             self.status.setText("Key saved. LIA will use it the next time it starts.")
         return accepted
+
+    def update_tavily_key_status(self):
+        configured = bool(load_key_optional("TAVILY_API_KEY"))
+        self.tavily_key_status.setText(
+            "A key is configured." if configured
+            else "Add a key to enable web search."
+        )
+
+    def configure_tavily_key(self):
+        value, accepted = QInputDialog.getText(
+            self,
+            "Tavily search API key",
+            "Paste your Tavily API key:",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return False
+        try:
+            save_tavily_key(value.strip())
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Tavily API key", str(error))
+            return False
+        self.update_tavily_key_status()
+        self.status.setText("Tavily key saved. Web search is ready.")
+        return True
 
     def start_lia(self):
         if has_key() or self.configure_key():
