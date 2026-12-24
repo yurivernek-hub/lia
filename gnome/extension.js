@@ -6,7 +6,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const BUS = 'org.jarvisb.GnomeDesktop';
 const BACKGROUND_TITLE = 'LIA Desktop Background';
-const POPUP_TITLE = 'LIA';
+const POPUP_TITLE = 'LIA Dynamic Island';
 const WINDOW_COVERAGE = 0.25;
 const API = `
 <node>
@@ -112,9 +112,9 @@ export default class LiaDesktop extends Extension {
         if (frame.width <= 0 || frame.height <= 0)
             return;
         const monitor = global.display.get_current_monitor();
-        const bounds = window.get_work_area_for_monitor(monitor);
+        const bounds = global.display.get_monitor_geometry(monitor);
         window.move_frame(true, Math.round(bounds.x + (bounds.width - frame.width) / 2),
-            Math.round(bounds.y + Math.max(48, bounds.height * 0.06)));
+            bounds.y);
         this._popups.add(window);
     }
 }

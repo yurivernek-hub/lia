@@ -589,7 +589,10 @@ class Task:
         self.n_tools += 1
         n = self.n_tools
 
-        print(f"\n[🔧 Passo {n}: {name}({args})]")
+        logged_args = args
+        if name == "enviar_email":
+            logged_args = {"to": "[hidden]", "subject": "[hidden]", "body": "[redacted]"}
+        print(f"\n[🔧 Passo {n}: {name}({logged_args})]")
 
         self.emit(
             "passo",

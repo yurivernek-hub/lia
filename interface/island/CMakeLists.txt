@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(lia-island LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Network)
+find_package(LayerShellQt REQUIRED)
+add_executable(lia-island main.cpp)
+target_link_libraries(lia-island PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network LayerShellQt::Interface)

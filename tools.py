@@ -6,6 +6,8 @@ import subprocess
 import threading
 import time
 from calendar_tools import tool_query_calendars
+from google_services import query_google, send_gmail
+from oauth_connections import ConnectionError as GoogleConnectionError
 
 from config import (
     FOLDER_WORK,
@@ -18,6 +20,8 @@ from widgets import tool_show_weather,tool_show_news
 from utils import normalize_text
 import reminders
 import task_memory
+import dashboard_widgets
+import timer_service
 
 
 def is_safe_path(path):
@@ -123,6 +127,29 @@ def tool_list_directory(path=""):
         return {"success": False,"error": str(e)}
 
 
+def tool_query_google(service="Gmail", query="", days=7):
+    """Read Google account data with the user's previously granted OAuth access."""
+    try:
+        result = {"success": True, **query_google(service, query, days)}
+        if service == "Google Calendar":
+            from events import emit
+            emit("widget", widget="calendar", title="Google Calendar", data={"items": [
+                {"summary": e.get("summary", ""), "date": (e.get("start") or {}).get("dateTime", (e.get("start") or {}).get("date", "")),
+                 "location": e.get("location", "")} for e in result.get("events", [])
+            ]})
+        return result
+    except (GoogleConnectionError, TypeError, ValueError) as error:
+        return {"success": False, "error": str(error)}
+
+
+def tool_send_email(to="", subject="", body=""):
+    """Send a user-approved plain-text email through Gmail."""
+    try:
+        return send_gmail(to, subject, body)
+    except GoogleConnectionError as error:
+        return {"success": False, "error": str(error)}
+
+
 
 LIMIT_OUTPUT = 2000
 
@@ -223,7 +250,10 @@ def tool_edit_file(path="",old_text="",new_text=""):
 
 
 def requires_confirmation(name,args):
-    """The shared confirmation rule only requires approval for commands containing sudo."""
+    """Require explicit approval for email sending and sudo commands."""
+
+    if name == "enviar_email":
+        return True
 
     return name == "executar_comando" and bool(
         re.search(
@@ -402,7 +432,14 @@ AVAILABLE_FUNCTIONS = {
     "pesquisar_web": tool_search_web,
     "mostrar_clima": tool_show_weather,
     "mostrar_noticias": tool_show_news,
-    "consultar_calendarios": tool_query_calendars,
+    "consultar_calendarios": dashboard_widgets.tool_calendar,
+    "gerenciar_timer": timer_service.tool_timer,
+    "gerenciar_tarefas": dashboard_widgets.tool_todos,
+    "controlar_midia": dashboard_widgets.tool_media,
+    "controlar_volume": dashboard_widgets.tool_volume,
+    "consultar_sistema": dashboard_widgets.tool_system_status,
+    "consultar_google": tool_query_google,
+    "enviar_email": tool_send_email,
 }
 
 # Read-only tools have no effect on the computer and run directly,
@@ -416,13 +453,16 @@ TOOLS_WITHOUT_CONFIRMATION = {
     "mostrar_clima",
     "mostrar_noticias",
     "consultar_calendarios",
+    "consultar_google",
+    "gerenciar_timer", "gerenciar_tarefas", "controlar_midia",
+    "controlar_volume", "consultar_sistema",
 }
 
 GROQ_TOOL_DEFINITIONS = [
     {
         "name": "criar_lembrete",
         "description": (
-            "Sets a reminder or timer that Lia will announce aloud at the "
+            "Sets a reminder that Lia will announce aloud at the "
             "right time, even while she is working on something else. Use "
             "it for 'remind me in 30 minutes', 'at 15:00 tell me to call', "
             "or 'warn me 15 minutes before'. Give EITHER minutes from now "
@@ -721,8 +761,71 @@ GROQ_TOOL_DEFINITIONS = [
             },
             "required": []
         }
+    },
+    {
+        "name": "consultar_google",
+        "description": (
+            "Reads the user's connected Google account. "
+            "Use for full Gmail message text, Google Calendar events, Classroom course descriptions, "
+            "assignments and announcements, and readable Google Drive document, spreadsheet, or text-file content. "
+            "Ask for relevant items; query is a Gmail search expression, a Classroom course-name fragment, "
+            "or a Drive file-name fragment. Some binary formats such as PDFs are not text-extracted."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "service": {"type": "string", "enum": ["Gmail", "Google Calendar", "Google Classroom", "Google Drive"]},
+                "query": {"type": "string"},
+                "days": {"type": "integer", "description": "Calendar lookahead in days, 1 to 31."}
+            },
+            "required": ["service"]
+        }
+    },
+    {
+        "name": "enviar_email",
+        "description": (
+            "Sends one plain-text email from the user's Gmail account. Use only when the user explicitly asks to send an email. "
+            "Provide the exact recipient, subject, and complete body. The app will show the recipient and full message and "
+            "require the user's confirmation before sending. Use to='myself' only when the user asks to email themselves."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "string", "description": "One email address, or 'myself' when the user requests an email to themselves."},
+                "subject": {"type": "string", "description": "Email subject."},
+                "body": {"type": "string", "description": "Complete plain-text email body."}
+            },
+            "required": ["to", "subject", "body"]
+        }
     }
 ]
+
+GROQ_TOOL_DEFINITIONS.extend([
+    {"name": "gerenciar_timer",
+     "description": "Start, list, pause, resume or cancel a countdown timer. For a new timer give its duration in seconds and a short label. For controls use the id from the list.",
+     "parameters": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["start", "list", "pause", "resume", "cancel"]},
+         "seconds": {"type": "number"}, "label": {"type": "string"}, "id": {"type": "string"}},
+         "required": ["action"]}},
+    {"name": "gerenciar_tarefas",
+     "description": "Manage the user's local to-do list. List first to find an id before completing, reopening or deleting a task.",
+     "parameters": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["list", "add", "complete", "reopen", "delete"]},
+         "title": {"type": "string"}, "id": {"type": "string"}}, "required": ["action"]}},
+    {"name": "controlar_midia",
+     "description": "Show the current media player or control playback when requested.",
+     "parameters": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["status", "play-pause", "next", "previous"]}},
+         "required": ["action"]}},
+    {"name": "controlar_volume",
+     "description": "Read the current system volume or change it when requested. Set value is a percentage from 0 to 100.",
+     "parameters": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["status", "set", "mute", "unmute"]},
+         "value": {"type": "integer"}}, "required": ["action"]}},
+    {"name": "consultar_sistema",
+     "description": "Show current CPU usage, memory usage, battery percentage and charging status.",
+     "parameters": {"type": "object", "properties": {}}}
+])
 
 # OpenAI-compatible format required by the Groq API.
 TOOLS_GROQ = [
@@ -751,6 +854,10 @@ def describe_call_tool(name,args):
 
     if name == "executar_comando":
         return f"run the command: {args.get('command','?')}"
+
+    if name == "enviar_email":
+        return (f"send an email to {args.get('to','?')} with subject {args.get('subject','?')} "
+                f"and this exact message: {args.get('body','?')}")
 
     if name == "editar_arquivo":
         return f"edit the file \"{args.get('path','?')}\""
@@ -960,7 +1067,7 @@ DEFAULT_OPEN_APP = re.compile(
 # the ROUTE (using tools); the model decides whether to actually search.
 #
 DEFAULT_WEB_INTENT = re.compile(
-    r"\b(search\w*|google|look up|internet|web|news|weather|forecast|"
+    r"\b(search\w*|google|gmail|email|inbox|classroom|drive|look up|internet|web|news|weather|forecast|"
     r"temperature in|who won|score|latest|today|yesterday|currently|"
     r"current|price of|how much (?:is|are|does)|exchange rate|stock|"
     r"released?|release date|happening|rain\w*|umbrella|temperature|"
@@ -981,4 +1088,6 @@ def looks_like_system_request(text):
         or DEFAULT_OPEN_APP.search(text)
         or DEFAULT_WEB_INTENT.search(normalize_text(text))
         or DEFAULT_CALENDAR_INTENT.search(text)
+        or re.search(r"\b(timer|countdown|temporizador|volume|mute|unmute|playback|battery|bateria|"
+                     r"playlist|pause music|next track|playing|to.do|tasks?|tarefas?|calendario|noticias|midia)\b", normalize_text(text), re.I)
     )

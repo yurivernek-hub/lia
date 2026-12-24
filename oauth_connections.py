@@ -28,11 +28,14 @@ _GRAPH = "https://graph.microsoft.com/"
 SERVICES = {
     "Google Calendar": Service("google-calendar", "google", _GOOGLE + "calendar.events.readonly",
                                "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=1"),
-    "Gmail": Service("gmail", "google", _GOOGLE + "gmail.readonly",
+    "Gmail": Service("gmail", "google", " ".join((_GOOGLE + "gmail.readonly", _GOOGLE + "gmail.send")),
                     "https://gmail.googleapis.com/gmail/v1/users/me/profile"),
-    "Google Classroom": Service("classroom", "google", _GOOGLE + "classroom.courses.readonly",
+    "Google Classroom": Service("classroom", "google", " ".join((
+                                _GOOGLE + "classroom.courses.readonly",
+                                _GOOGLE + "classroom.coursework.me.readonly",
+                                _GOOGLE + "classroom.announcements.readonly")),
                                 "https://classroom.googleapis.com/v1/courses?pageSize=1"),
-    "Google Drive": Service("google-drive", "google", _GOOGLE + "drive.metadata.readonly",
+    "Google Drive": Service("google-drive", "google", _GOOGLE + "drive.readonly",
                             "https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)"),
     "Outlook": Service("outlook", "microsoft", _GRAPH + "Mail.ReadBasic",
                        _GRAPH + "v1.0/me/messages?$top=1&$select=id"),
@@ -60,14 +63,19 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _request(url, *, data=None, token=None):
+def _request(url, *, data=None, json_data=None, token=None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    request = Request(url, data=urlencode(data).encode() if data is not None else None, headers=headers)
+    if json_data is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(json_data).encode("utf-8")
+    else:
+        body = urlencode(data).encode() if data is not None else None
+    request = Request(url, data=body, headers=headers)
     try:
         with build_opener(_NoRedirect()).open(request, timeout=12) as response:
-            result = json.loads(response.read(262144))
+            result = json.loads(response.read(1_048_576))
             if not isinstance(result, dict):
                 raise ValueError
             return result
@@ -81,6 +89,8 @@ def _request(url, *, data=None, token=None):
                 raise ConnectionError("The grant is no longer valid. Reconnect this service.") from None
             if reason in ("invalid_client", "unauthorized_client"):
                 raise ConnectionError("The provider rejected this OAuth client. Check the app registration.") from None
+        if error.code == 401:
+            raise ConnectionError("Google authorization expired. Reconnect this service.") from None
         if error.code == 403:
             raise ConnectionError("Access denied. Check that the API is enabled and consent was granted.") from None
         raise ConnectionError(f"The provider returned HTTP {error.code}.") from None
@@ -246,3 +256,62 @@ def verify(service):
     # Persist rotated refresh tokens even if the API is temporarily unavailable.
     _save(service.key, refreshed)
     _request(service.probe_url, token=refreshed["access_token"])
+
+
+def google_request(service_name, url):
+    """Perform a read-only Google API request with the service's local grant."""
+    service = SERVICES.get(service_name)
+    if service is None or service.provider != "google":
+        raise ConnectionError("Unknown Google service.")
+    client = _read("google-client")
+    grant = _read(service.key)
+    if not grant.get("refresh_token") or grant.get("client_id") != client.get("client_id"):
+        raise ConnectionError(f"Connect {service_name} in LIA Settings first.")
+    refreshed = _token(service, client, dict(grant_type="refresh_token", refresh_token=grant["refresh_token"]),
+                       previous_refresh=grant["refresh_token"])
+    _save(service.key, refreshed)
+    return _request(url, token=refreshed["access_token"])
+
+
+def google_post(service_name, url, payload):
+    """POST a JSON payload to an authorized Google API endpoint."""
+    service = SERVICES.get(service_name)
+    if service is None or service.provider != "google":
+        raise ConnectionError("Unknown Google service.")
+    client = _read("google-client")
+    grant = _read(service.key)
+    if not grant.get("refresh_token") or grant.get("client_id") != client.get("client_id"):
+        raise ConnectionError(f"Connect {service_name} in LIA Settings first.")
+    refreshed = _token(service, client, dict(grant_type="refresh_token", refresh_token=grant["refresh_token"]),
+                       previous_refresh=grant["refresh_token"])
+    _save(service.key, refreshed)
+    return _request(url, json_data=payload, token=refreshed["access_token"])
+
+
+def google_content(service_name, url, max_bytes=1_000_000):
+    """Fetch bounded read-only content from an authorized Google API endpoint."""
+    service = SERVICES.get(service_name)
+    if service is None or service.provider != "google":
+        raise ConnectionError("Unknown Google service.")
+    client = _read("google-client")
+    grant = _read(service.key)
+    if not grant.get("refresh_token") or grant.get("client_id") != client.get("client_id"):
+        raise ConnectionError(f"Connect {service_name} in LIA Settings first.")
+    refreshed = _token(service, client, dict(grant_type="refresh_token", refresh_token=grant["refresh_token"]),
+                       previous_refresh=grant["refresh_token"])
+    _save(service.key, refreshed)
+    request = Request(url, headers={"Accept": "*/*", "Authorization": "Bearer " + refreshed["access_token"]})
+    try:
+        with build_opener(_NoRedirect()).open(request, timeout=20) as response:
+            content = response.read(max_bytes + 1)
+            if len(content) > max_bytes:
+                raise ConnectionError("Google file content is too large to read in one request.")
+            return content
+    except HTTPError as error:
+        if error.code == 401:
+            raise ConnectionError("Google authorization expired. Reconnect this service.") from None
+        if error.code == 403:
+            raise ConnectionError("Google denied access to this file's content.") from None
+        raise ConnectionError(f"The provider returned HTTP {error.code}.") from None
+    except (URLError, OSError):
+        raise ConnectionError("Could not read the provider response. Check your connection and try again.") from None

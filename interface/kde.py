@@ -13,7 +13,7 @@ import shutil
 import subprocess
 
 GROUP = "jarvisb"
-TITLE_WINDOW = "Jarvis"
+TITLE_WINDOW = "LIA Dynamic Island"
 
 
 def _in_kde():
@@ -48,7 +48,7 @@ def _run(arguments):
         return ""
 
 
-RULE_VERSION = "3"
+RULE_VERSION = "5"
 
 GROUP_ENVIRONMENT = "jarvisb-ambiente"
 
@@ -91,8 +91,7 @@ def ensure_rule():
         "Description": "Jarvis B - painel",
         "title": TITLE_WINDOW,
         "titlematch": "1",
-        "placement": "Centered",
-        "placementrule": "2",
+        "placementrule": "1",
         "positionrule": "1",
         "aboverule": "1",
         "acceptfocusrule": "1",

@@ -102,6 +102,8 @@ else
     printf 'Building the Qt desktop background…\n'
     cmake -S background -B background/build -DCMAKE_BUILD_TYPE=Release
     cmake --build background/build --parallel 2
+    cmake -S interface/island -B interface/island/build -DCMAKE_BUILD_TYPE=Release
+    cmake --build interface/island/build --parallel 2
 fi
 
 printf 'Registering LIA and the desktop shortcuts…\n'

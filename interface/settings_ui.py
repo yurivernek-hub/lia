@@ -347,8 +347,8 @@ class SettingsWindow(QMainWindow):
 
     def connections(self):
         col = self.page("Connections", "Check which services Lia can access.")
-        overview = self.card(col, "Service access", "The local calendar is available for queries. External accounts require provider setup and authorization.")
-        overview.addWidget(self.label("Each service has its own permissions.", "muted"))
+        overview = self.card(col, "Service access", "External accounts require provider setup and authorization. Google data is fetched only when Lia answers a matching request.")
+        overview.addWidget(self.label("Google content used in an answer is sent to Groq for response generation. Lia reads Gmail bodies, Classroom posts and assignments, and supported text files from Drive. Email text drafted by Lia is sent to Groq and Gmail only after you confirm the recipient and complete message.", "muted"))
         filters = QHBoxLayout()
         self.service_search = QLineEdit()
         self.service_search.setPlaceholderText("Search services…")
@@ -361,13 +361,13 @@ class SettingsWindow(QMainWindow):
         self.oauth_labels = {}
         services = [
             ("System Calendar", "Calendars and alarms", "Local integration · KDE", "View events from local calendars and accounts configured in KDE.", "Lia reads calendars through Akonadi and konsolekalendar.", "View upcoming events"),
-            ("Google Calendar", "Calendars and alarms", "Authorization required", "Authorize read access to calendar events.", "The connection check reads from the primary calendar.", "Connection details"),
+            ("Google Calendar", "Calendars and alarms", "Authorization required", "Authorize read access to calendar events.", "Lia can read upcoming events from the primary calendar on demand.", "Connection details"),
             ("System Alarms", "Calendars and alarms", "Compatibility check", "Check for supported alarm apps on this computer.", "Alarm support depends on the desktop application.", "Check compatibility"),
-            ("Gmail", "Email", "Authorization required", "Authorize read access to Gmail.", "The connection check uses the Gmail profile endpoint.", "Connection details"),
+            ("Gmail", "Email", "Authorization required", "Authorize Gmail reading and sending.", "Lia can read full message text. Each outgoing email requires confirmation of the recipient and full message.", "Connection details"),
             ("Outlook", "Email", "Authorization required", "Authorize access to basic mailbox information.", "Work and school accounts may require administrator approval.", "Connection details"),
             ("Outlook Calendar", "Calendars and alarms", "Authorization required", "Authorize access to basic calendar event information.", "Work and school accounts may require administrator approval.", "Connection details"),
-            ("Google Classroom", "Education", "Depends on school policy", "Authorize read access to your classes.", "Access depends on your role, permissions, and school policy. Some features require a Google Workspace for Education license.", "Connection details"),
-            ("Google Drive", "Files", "Authorization required", "Authorize access to file names and metadata in Google Drive.", "The connection uses read-only metadata access.", "Connection details"),
+            ("Google Classroom", "Education", "Depends on school policy", "Authorize read access to your classes.", "Lia can read course descriptions, assignments, announcements, and supported linked Drive documents. Access depends on your role, permissions, and school policy.", "Connection details"),
+            ("Google Drive", "Files", "Authorization required", "Authorize read access to Google Drive.", "Lia can read Google Docs, Sheets, and text-file contents. Binary formats such as PDFs are not text-extracted.", "Connection details"),
             ("OneDrive", "Files", "Authorization required", "Find and open authorized files in your Microsoft account.", "OneDrive uses Microsoft Graph. Access depends on your account and organization policy.", "Connection details"),
         ]
         for name, category, state, description, detail, action in services:

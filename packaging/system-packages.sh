@@ -14,13 +14,13 @@ lia_package_family() {
 lia_system_packages() {
     if [[ "${2:-kde}" == gnome ]]; then
         case "$1" in
-            arch) printf '%s\n' gcc make pkgconf curl ca-certificates portaudio alsa-utils xcb-util-cursor ;;
+            arch) printf '%s\n' gcc make pkgconf curl ca-certificates portaudio alsa-utils xcb-util-cursor playerctl libpulse ;;
             fedora)
-                printf '%s\n' gcc make pkgconf-pkg-config ca-certificates portaudio-devel alsa-utils xcb-util-cursor
+                printf '%s\n' gcc make pkgconf-pkg-config ca-certificates portaudio-devel alsa-utils xcb-util-cursor playerctl pulseaudio-utils
                 if ! command -v curl >/dev/null; then printf '%s\n' curl; fi
                 ;;
             debian|ubuntu)
-                printf '%s\n' build-essential pkg-config curl ca-certificates portaudio19-dev alsa-utils libxcb-cursor0
+                printf '%s\n' build-essential pkg-config curl ca-certificates portaudio19-dev alsa-utils libxcb-cursor0 playerctl pulseaudio-utils
                 ;;
             *) return 1 ;;
         esac
@@ -30,13 +30,13 @@ lia_system_packages() {
         arch)
             printf '%s\n' \
                 gcc make pkgconf cmake curl ca-certificates portaudio alsa-utils \
-                qt6-base qt6-declarative qt6-wayland layer-shell-qt dbus kconfig akonadi-calendar-tools
+                qt6-base qt6-declarative qt6-wayland layer-shell-qt dbus kconfig akonadi-calendar-tools playerctl libpulse
             ;;
         fedora)
             printf '%s\n' \
                 gcc gcc-c++ make pkgconf-pkg-config cmake ca-certificates portaudio-devel alsa-utils \
                 qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwayland-devel layer-shell-qt layer-shell-qt-devel \
-                dbus-tools kf6-kconfig akonadi-calendar-tools
+                dbus-tools kf6-kconfig akonadi-calendar-tools playerctl pulseaudio-utils
             # Fedora's curl-minimal also supplies the curl command.
             if ! command -v curl >/dev/null; then
                 printf '%s\n' curl
@@ -49,7 +49,7 @@ lia_system_packages() {
                 qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-wayland \
                 layer-shell-qt liblayershellqtinterface-dev \
                 qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtquick qml6-module-qtquick-window \
-                dbus-bin libkf6config-bin konsolekalendar
+                dbus-bin libkf6config-bin konsolekalendar playerctl pulseaudio-utils
             ;;
         *) return 1 ;;
     esac

@@ -1,6 +1,6 @@
 # LIA
 
-LIA is a voice-controlled desktop assistant for Linux, created by Yuri Vernek. It listens for **“Hey, Lia”**, transcribes speech, responds through a conversational AI, and can perform supported desktop tasks. A floating panel and an animated desktop background provide visual feedback while LIA listens and responds.
+LIA is a voice-controlled desktop assistant for Linux, created by Yuri Vernek. It listens for **“Hey, Lia”**, transcribes speech, responds through a conversational AI, and can perform supported desktop tasks. A Dynamic Island-style panel and an animated desktop background provide visual feedback while LIA listens and responds.
 
 The project is written primarily in Python, with a Qt/C++ desktop background and desktop-specific integration for KDE Plasma and GNOME.
 
@@ -11,8 +11,8 @@ The project is written primarily in Python, with a Qt/C++ desktop background and
 - **Web and information tools:** web search, weather forecasts, news headlines, calendar queries, and reminders.
 - **Background tasks:** run multi-step tasks while returning to wake-word listening, with progress and results surfaced in the interface.
 - **Personal memory:** save, retrieve, correct, and delete facts; choose automatic, confirmation-based, or manual memory handling.
-- **Desktop interface:** a floating panel for text input, confirmations, settings, and memory management, plus an animated, voice-reactive desktop background.
-- **Account connections:** configure and authorize Google and Microsoft services from the Connections tab. Current connections verify and store access locally; cloud content is not yet available as LIA voice tools or periodic sync.
+- **Desktop interface:** a top-anchored Dynamic Island-style panel with contextual previews, text input, and confirmations, plus an animated, voice-reactive desktop background.
+- **Account connections:** configure and authorize Google and Microsoft services from the Connections tab. LIA can query authorized Gmail, Google Calendar, Classroom, and Drive content and send Gmail messages with confirmation; Microsoft connections remain authorization checks only.
 
 ## How it works
 
@@ -21,7 +21,7 @@ The project is written primarily in Python, with a Qt/C++ desktop background and
 | Assistant core | Python (`jarvisb.py`) | Coordinates wake word, audio, conversations, tools, reminders, and background tasks |
 | Conversation and speech recognition | Groq API | GPT-OSS conversation and Whisper transcription |
 | Wake word and speech output | openWakeWord and Piper, running locally | Detects “Hey, Lia” and speaks responses offline |
-| Floating interface | Python, PySide6, and QML | Text input, confirmations, settings, and status |
+| Dynamic Island | QML, Qt layer-shell on Plasma Wayland, and a Python fallback | Contextual previews, text input, confirmations, and status |
 | Desktop background | C++, Qt 6, QML, and LayerShellQt | Animated desktop scene and information widgets on KDE |
 | Desktop integration | KWin script or GNOME Shell extension | Positions the panel and integrates the desktop experience |
 | Local communication | UNIX socket and D-Bus | Sends events between the core and desktop interface |
@@ -58,6 +58,8 @@ bash run.sh
 The first installation opens **LIA Settings → Startup** once when run in a graphical session and prompts for the required API key. Return to settings using **LIA Settings** in the application menu. Open **LiaSense** from the same menu to start the assistant. You can also run `bash run.sh` or `bash run.sh --settings` in the project folder. If LIA is set to start at sign-in but has no key, it opens the key prompt instead of failing silently.
 
 In **Startup**, use **Configure API key** to add or verify your [Groq API key](https://console.groq.com/keys), and **Configure Tavily key** to save your [Tavily API key](https://app.tavily.com/home). Both keys are stored in `~/.config/jarvisb/env` with owner-only permissions. You can also provide `GROQ_API_KEY` and `TAVILY_API_KEY` in the user service manager environment. **Start LIA**, **Stop LIA**, and **View logs** control the user service. **Start LIA when I sign in** applies to future graphical logins and defaults to off on new installations. The installer preserves sign-in startup when it recognizes an enabled legacy Jarvis B entry.
+
+The island shows contextual cards for weather, Gmail drafts, calendar, news, tasks, media, volume, and system status. Timers remain visible while running or paused and can be collapsed to a compact countdown. Timers run in the LIA process and stop when the service restarts. Media controls use `playerctl`; volume controls use `pactl`. Reconnect Gmail, Classroom, and Drive in Settings if an older grant lacks the expanded permissions.
 
 After updating the repository, rerun `bash install.sh` to refresh dependencies and rebuild desktop components. If system packages are already installed, use `bash install.sh --skip-system`.
 
@@ -113,9 +115,9 @@ Open **Settings → Connections** to manage individual service connections. Prov
 - **Google:** Create an OAuth client with the **Desktop app** type in [Google Cloud Console](https://console.cloud.google.com/auth/clients), configure the consent screen, enable the APIs you need, and import the client JSON in LIA. Add your account as a test user if the consent screen is in testing.
 - **Microsoft:** Register an application in [Microsoft Entra](https://entra.microsoft.com/), enable the **Mobile and desktop applications** platform with redirect URI `http://localhost`, and enter the application (client) ID in LIA. Configure delegated Microsoft Graph permissions for the services you plan to authorize.
 
-Connect and approve each service individually. The Connections tab can test authorization and remove LIA's local grant. Removing a local grant does not revoke consent from the provider account; revoke that separately in Google or Microsoft account settings.
+Connect and approve each service individually. Google and Microsoft grants are stored locally with owner-only file permissions. The Connections tab can test authorization and remove LIA's local grant. Removing a local grant does not revoke consent from the provider account; revoke that separately in Google or Microsoft account settings.
 
-Available connection entries include Gmail, Google Calendar, Classroom, Drive, Outlook, Outlook Calendar, and OneDrive. At this stage, connecting an account verifies access and stores its grant locally; LIA does not yet use this cloud content in voice requests or synchronize it periodically. Calendar queries in the assistant use calendars exposed by KDE Akonadi.
+Available connection entries include Gmail, Google Calendar, Classroom, Drive, Outlook, Outlook Calendar, and OneDrive. LIA's `consultar_google` tool reads full Gmail message text, upcoming primary-calendar events, Classroom course descriptions, assignments and announcements, and readable Google Docs, Sheets, and text files from Drive. Linked Drive documents in Classroom can also be read. It fetches a small page on demand and does not mirror the whole Google account or run a background sync. Binary formats such as PDFs are not text-extracted. Results included in an answer are sent to Groq for response generation. Gmail sending uses the separate `gmail.send` scope and requires confirmation of the recipient and exact message for each email. Calendar queries through `consultar_calendarios` also use calendars exposed by KDE Akonadi.
 
 ## Voice assets and licensing
 

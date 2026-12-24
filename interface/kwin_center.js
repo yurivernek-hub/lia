@@ -13,8 +13,6 @@
 //    open) and notifies the interface over D-Bus (org.jarvisb.ui).
 // Logs: journalctl --user -b | grep jarvisb
 
-var MARGEM_TOPO_FRACAO = 0.06;   // top margin (6% ≈ 65 px at 1080p)
-var MARGEM_TOPO_MINIMA = 48;
 var WINDOW_OF_AJUSTE_MS = 1500;
 var MAX_TENTATIVAS = 10;
 var GRACA_ATIVACAO_MS = 2000;
@@ -27,7 +25,7 @@ var lastContext = "";
 function legenda(w) {
     try { return w.caption || ""; } catch (e) { return ""; }
 }
-function ehPopup(w) { return legenda(w) === "Jarvis"; }
+function ehPopup(w) { return legenda(w) === "LIA Dynamic Island" || legenda(w) === "LIA" || legenda(w) === "Jarvis"; }
 function ehEnvironment(w) { return legenda(w).indexOf(PREFIX_ENVIRONMENT) === 0; }
 function ehBackground(w) { return legenda(w).indexOf("Jarvis Fundo ") === 0; }
 function ehProprio(w) { return ehPopup(w) || ehEnvironment(w) || ehBackground(w); }
@@ -117,81 +115,39 @@ function observar(window) {
     var input = { w: window, nascida: Date.now() };
     record.push(input);
 
-    var output = null;            // cursor monitor (fixed)
-    var tentativas = 0;
-    var elevada = false;
-    var movido = false;
-    var widthPrevious = 0;
-
-    try {
-        window.interactiveMoveResizeStarted.connect(function () { movido = true; });
-    } catch (e) {}
+    var output = null;
 
     function tryPosition() {
         try {
             if (!ehJarvis(window)) return;
-
             var g = window.frameGeometry;
             if (!(g.width > 0) || !(g.height > 0)) return;
-
-            if (!elevada) {
-                elevada = true;
-                window.keepAbove = true;
-                workspace.activeWindow = window;
-            }
-
             if (output === null) {
-                output = (typeof workspace.screenAt === "function")
-                    ? workspace.screenAt(workspace.cursorPos)
-                    : workspace.activeScreen;
-            }
-
-            var area = workspace.clientArea(
-                KWin.PlacementArea, output, workspace.currentDesktop
-            );
-
-            var inAjuste = (Date.now() - input.nascida) <= WINDOW_OF_AJUSTE_MS
-                           && tentativas < MAX_TENTATIVAS;
-
-            if (inAjuste) {
-                var x = Math.round(area.x + (area.width - g.width) / 2);
-                var y = Math.round(
-                    area.y + Math.max(MARGEM_TOPO_MINIMA, area.height * MARGEM_TOPO_FRACAO)
-                );
-
-                if (isFinite(x) && isFinite(y)
-                    && (Math.abs(g.x - x) > 1 || Math.abs(g.y - y) > 1)) {
-                    tentativas++;
-                    // "Qt" is not available in KWin scripts: modify a copy
-                    // of the geometry and assign it back.
-                    var nova = window.frameGeometry;
-                    nova.x = x;
-                    nova.y = y;
-                    window.frameGeometry = nova;
-                    print("jarvisb: painel movido para " + x + "," + y + " (tentativa " + tentativas + ")");
-                }
-
-                widthPrevious = window.frameGeometry.width;
-                return;
-            }
-
-            // After the initial adjustment: only track width changes.
-            if (!movido && widthPrevious > 0
-                && Math.abs(g.width - widthPrevious) > 1) {
-                var nx = Math.round(g.x - (g.width - widthPrevious) / 2);
-                nx = Math.max(area.x + 8, Math.min(nx, area.x + area.width - g.width - 8));
-
-                if (Math.abs(nx - g.x) > 1) {
-                    var cop = window.frameGeometry;
-                    cop.x = nx;
-                    window.frameGeometry = cop;
-                    print("jarvisb: largura mudou, painel em x=" + nx);
+                var screens = workspace.screens;
+                var cursor = workspace.cursorPos;
+                output = screens[0];
+                for (var i = 0; i < screens.length; i++) {
+                    var rect = screens[i].geometry;
+                    if (cursor.x >= rect.x && cursor.x < rect.x + rect.width &&
+                        cursor.y >= rect.y && cursor.y < rect.y + rect.height) {
+                        output = screens[i];
+                        break;
+                    }
                 }
             }
-
-            widthPrevious = window.frameGeometry.width;
+            if (!window.keepAbove) window.keepAbove = true;
+            var area = output.geometry;
+            var x = Math.round(area.x + (area.width - g.width) / 2);
+            var y = Math.round(area.y);
+            if (isFinite(x) && isFinite(y) && (Math.abs(g.x - x) > 1 || Math.abs(g.y - y) > 1)) {
+                var geometry = window.frameGeometry;
+                geometry.x = x;
+                geometry.y = y;
+                window.frameGeometry = geometry;
+                print("jarvisb: ilha posicionada em " + x + "," + y);
+            }
         } catch (e) {
-            print("jarvisb: erro no script: " + e);
+            print("jarvisb: erro ao posicionar ilha: " + e);
         }
     }
 
@@ -261,23 +217,6 @@ function observarEnvironment(window) {
 // General connections
 // ---------------------------------------------------------------
 
-// Clicking another window -> the panel stops staying on top.
-workspace.windowActivated.connect(function (active) {
-    try {
-        if (!active || ehProprio(active)) return;
-
-        var now = Date.now();
-
-        for (var i = 0; i < record.length; i++) {
-            if (now - record[i].nascida > GRACA_ATIVACAO_MS) {
-                try { record[i].w.keepAbove = false; } catch (e) {}
-            }
-        }
-    } catch (e) {
-        print("jarvisb: erro ao soltar o painel: " + e);
-    }
-});
-
 workspace.windowAdded.connect(function (w) {
     try {
         ligarContext(w);
@@ -301,7 +240,10 @@ try { workspace.screensChanged.connect(recalcular); } catch (e) {}
 // Windows that already existed when the script was loaded.
 try {
     var existentes = workspace.windowList();
-    for (var k = 0; k < existentes.length; k++) ligarContext(existentes[k]);
+    for (var k = 0; k < existentes.length; k++) {
+        ligarContext(existentes[k]);
+        if (ehPopup(existentes[k])) observar(existentes[k]);
+    }
 } catch (e) {}
 
 recalcular();

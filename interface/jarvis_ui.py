@@ -27,6 +27,7 @@ from PySide6.QtCore import (
     Property,
     QObject,
     QTimer,
+    QProcess,
     QUrl,
     Signal,
     Slot,
@@ -132,7 +133,7 @@ class Bridge(QObject):
     outputsFree = Property(list,_get_free,notify=outputsFreeChanged)
 
     def _get_popup(self):
-        return (not self._free) or self._force_popup
+        return True  # The island stays visible on both clear and occupied desktops.
 
     popupAllowed = Property(bool,_get_popup,notify=popupAllowedChanged)
 
@@ -302,6 +303,10 @@ class Bridge(QObject):
     def send(self,action):
         self._send_json({"action": action})
 
+    @Slot(str, str, str)
+    def dashboardAction(self, kind, command, value):
+        self._send_json({"action": "dashboard", "kind": kind, "command": command, "value": value})
+
     @Slot(str)
     def sendText(self,text):
         """Treat text typed in the panel like spoken input."""
@@ -411,6 +416,25 @@ def main():
     context.setContextProperty("geoY",screen.y())
     context.setContextProperty("geoW",screen.width())
     context.setContextProperty("geoH",screen.height())
+
+    # On Plasma Wayland, a layer-shell surface can be anchored to the physical
+    # top edge. Ordinary Wayland windows cannot choose their own position.
+    island_binary = os.path.join(FOLDER, "island", "build", "lia-island")
+    kde_wayland = (
+        "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+        and os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+        and not gnome
+    )
+    if kde_wayland and os.access(island_binary, os.X_OK):
+        island = QProcess(app)
+        island.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
+        island.start(island_binary, [os.path.join(FOLDER, "panel.qml")])
+        if island.waitForStarted(3000):
+            print("[interface] Ilha ancorada ao topo via layer-shell.", flush=True)
+            island.finished.connect(lambda *_: app.quit())
+            app.aboutToQuit.connect(lambda: island.kill() if island.state() != QProcess.ProcessState.NotRunning else None)
+            sys.exit(app.exec())
+        print("[interface] Não foi possível iniciar layer-shell; usando janela Qt.", flush=True)
 
     engine.load(QUrl.fromLocalFile(os.path.join(FOLDER,"panel.qml")))
 

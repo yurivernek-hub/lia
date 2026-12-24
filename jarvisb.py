@@ -58,6 +58,7 @@ from tool_flow import process_with_tools
 from voice_control import VoiceController
 import background_tasks
 import reminders
+import timer_service
 from morning_routine import execute_routine_morning
 from events import bus,emit
 
@@ -163,6 +164,7 @@ manager = background_tasks.start_manager(voice)
 
 # Reminders, alarms, and meeting alerts use the same speech queue.
 reminders.start(voice.announce,search_schedule=reminders.search_schedule_today)
+timer_service.start(voice.announce)
 
 process_interface = None
 process_background = None

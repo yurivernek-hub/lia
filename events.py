@@ -86,6 +86,11 @@ class EventBus:
                 with self._lock:
                     self._clients.append(connection)
 
+                # Restore live timers when the island reconnects.
+                import timer_service
+                for timer in timer_service.snapshot():
+                    connection.sendall(self._encode({"event": "timer", **timer}))
+
                 threading.Thread(
                     target=self._read,
                     args=(connection,),
@@ -112,6 +117,16 @@ class EventBus:
 
                     if action in ("confirm","cancel"):
                         self._decision = action
+
+                    elif action == "timer_control":
+                        import timer_service
+                        timer_service.control(str(message.get("command", "")), str(message.get("id", "")))
+
+                    elif action == "dashboard":
+                        import dashboard_widgets
+                        threading.Thread(target=dashboard_widgets.handle_action,
+                            args=(str(message.get("kind", "")), str(message.get("command", "")),
+                                  str(message.get("value", ""))), daemon=True).start()
 
                     elif action == "text":
 
